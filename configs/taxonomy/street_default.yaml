@@ -1,0 +1,28 @@
+# Default street-scene taxonomy (README §5).
+# aliases: detector class names that map onto this category (COCO names for YOLO).
+# prompt:  text prompt for open-vocabulary detectors (YOLO-World).
+# thresholds: optional per-class confidence band overrides.
+# Colors: Okabe-Ito + Tol colorblind-safe palettes.
+name: street_default
+attributes:
+  occluded: [none, partial, heavy]
+  truncated: bool
+  crowd: bool
+  difficult: bool
+categories:
+  - {id: 1,  name: person,        supercategory: human,            color: "#E69F00", hotkey: 1, aliases: [person], prompt: "person"}
+  - {id: 2,  name: rider,         supercategory: human,            color: "#D55E00", aliases: [], prompt: "person riding a bicycle"}
+  - {id: 3,  name: car,           supercategory: vehicle,          color: "#0072B2", hotkey: 2, aliases: [car], prompt: "car"}
+  - {id: 4,  name: truck,         supercategory: vehicle,          color: "#332288", aliases: [truck], prompt: "truck"}
+  - {id: 5,  name: bus,           supercategory: vehicle,          color: "#88CCEE", aliases: [bus], prompt: "bus"}
+  - {id: 6,  name: motorcycle,    supercategory: vehicle,          color: "#44AA99", aliases: [motorcycle], prompt: "motorcycle"}
+  - {id: 7,  name: bicycle,       supercategory: vehicle,          color: "#56B4E9", hotkey: 3, aliases: [bicycle], prompt: "bicycle"}
+  - {id: 8,  name: dog,           supercategory: animal,           color: "#CC79A7", hotkey: 4, aliases: [dog], prompt: "dog"}
+  - {id: 9,  name: cat,           supercategory: animal,           color: "#AA4499", aliases: [cat], prompt: "cat"}
+  - {id: 10, name: tree,          supercategory: vegetation,       color: "#009E73", hotkey: 5, aliases: [], prompt: "tree", thresholds: {high: 0.6, medium: 0.3}}
+  - {id: 11, name: stop_sign,     supercategory: traffic_control,  color: "#C8102E", hotkey: 6, aliases: [stop sign], prompt: "stop sign", thresholds: {high: 0.6}}
+  - {id: 12, name: traffic_light, supercategory: traffic_control,  color: "#F0E442", hotkey: 7, aliases: [traffic light], prompt: "traffic light"}
+  - {id: 13, name: traffic_sign,  supercategory: traffic_control,  color: "#DDCC77", hotkey: 8, aliases: [], prompt: "traffic sign"}
+  - {id: 14, name: fire_hydrant,  supercategory: street_furniture, color: "#882255", aliases: [fire hydrant], prompt: "fire hydrant"}
+  - {id: 15, name: bench,         supercategory: street_furniture, color: "#999933", aliases: [bench], prompt: "bench"}
+  - {id: 16, name: pole,          supercategory: street_furniture, color: "#7F7F7F", hotkey: 9, aliases: [], prompt: "pole"}
