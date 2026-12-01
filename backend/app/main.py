@@ -22,10 +22,18 @@ log = logging.getLogger("annotator")
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
 
 
+WEAK_PASSWORDS = {"admin", "password", "changeme", "123456"}
+
+
 def seed_admin() -> None:
     with session_scope() as db:
         if db.scalar(select(User).limit(1)) is None:
             pwd = get_settings().admin_password
+            if get_settings().production and (pwd in WEAK_PASSWORDS or len(pwd) < 10):
+                raise RuntimeError(
+                    "Refusing to create the first admin with a weak password in production. "
+                    "Set ANNOTATOR_ADMIN_PASSWORD to at least 10 characters."
+                )
             db.add(User(username="admin", password_hash=hash_password(pwd), role=Role.ADMIN.value))
             if pwd == "admin":
                 log.warning("Created default user admin/admin - change it or set ANNOTATOR_ADMIN_PASSWORD")

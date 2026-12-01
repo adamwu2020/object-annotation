@@ -1,0 +1,26 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# Create it from the dashboard: New + > Blueprint > pick this repository.
+services:
+  - type: web
+    name: street-annotator
+    runtime: docker
+    plan: standard            # 2 GB RAM: PyTorch + YOLO (+ YOLO-World) on CPU
+    region: oregon
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    numInstances: 1           # required with a disk; jobs run in-process
+    disk:
+      name: annotator-data
+      mountPath: /var/data    # SQLite database, images, thumbnails, exports, extra model weights
+      sizeGB: 10
+    envVars:
+      - key: ANNOTATOR_ADMIN_PASSWORD
+        sync: false           # Render asks for it when you create the Blueprint
+      - key: ANNOTATOR_SECRET_KEY
+        generateValue: true   # signs login tokens and image URLs
+      - key: ANNOTATOR_DETECTOR
+        value: yolo
+      - key: ANNOTATOR_DATA_DIR
+        value: /var/data
