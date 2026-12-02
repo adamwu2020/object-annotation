@@ -3,6 +3,7 @@ import { api, hasToken, setToken, setUnauthorizedHandler } from "./api";
 import { Toasts } from "./components/Toasts";
 import { Annotate } from "./pages/Annotate";
 import { Login } from "./pages/Login";
+import { Register } from "./pages/Register";
 import { ProjectDetail } from "./pages/ProjectDetail";
 import { Projects } from "./pages/Projects";
 import type { Project, User } from "./types";
@@ -29,14 +30,18 @@ export function App() {
   }, []);
 
   if (checking) return null;
-  if (!user) return <><Login onLogin={setUser} /><Toasts /></>;
-
   const [section, projectId] = route.parts;
+  if (!user) {
+    return <>{section === "register" ? <Register onRegistered={setUser} /> : <Login onLogin={setUser} />}<Toasts /></>;
+  }
+  if (section === "register" || section === "login") { go("/projects"); return null; }
+
   return (
     <>
       {section !== "annotate" && section !== "qa" && (
         <header className="appbar">
           <a href="#/projects" className="brand">Street Annotator</a>
+          {user.org && <span className="org-name" title={user.org.email}>{user.org.name}</span>}
           <div className="grow" />
           <span className="muted small">{user.username} · {user.role}</span>
           <button className="ghost" onClick={() => { setToken(null); setUser(null); }}>Sign out</button>

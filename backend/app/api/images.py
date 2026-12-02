@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import MANAGERS, current_user, get_project, require_manager, require_reviewer
+from ..deps import MANAGERS, current_user, image_in_org, get_project, require_manager, require_reviewer
 from ..models import AnnotationEvent, Image, ImageStatus, Project, User
 from ..schemas import AnnotationSetIn, FlagIn, QADecisionIn, SubmitIn, UnflagIn
 from ..security import sign_file_url, verify_file_signature
@@ -44,11 +44,6 @@ def image_out(db: Session, im: Image, project: Project) -> dict:
     }
 
 
-def _load(db: Session, image_id: str) -> tuple[Image, Project]:
-    im = db.get(Image, image_id)
-    if im is None:
-        raise HTTPException(404, "image not found")
-    return im, db.get(Project, im.project_id)
 
 
 def _lease_or_409(im: Image, user: User) -> None:
@@ -95,15 +90,15 @@ def next_qa(
 
 
 @router.get("/images/{image_id}")
-def get_image(image_id: str, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    im, project = _load(db, image_id)
+def get_image(image_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    im, project = image_in_org(db, image_id, user)
     return image_out(db, im, project)
 
 
 @router.post("/images/{image_id}/open")
 def open_image(image_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Lease a specific image for editing (e.g. go back to a previously submitted one)."""
-    im, project = _load(db, image_id)
+    im, project = image_in_org(db, image_id, user)
     if user.role not in MANAGERS and im.reviewed_by not in (None, user.id) and im.assignee_id != user.id:
         raise HTTPException(403, "only the original annotator or a manager can re-open this image")
     try:
@@ -115,7 +110,7 @@ def open_image(image_id: str, db: Session = Depends(get_db), user: User = Depend
 
 @router.post("/images/{image_id}/lease")
 def renew_lease(image_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    im, _ = _load(db, image_id)
+    im, _ = image_in_org(db, image_id, user)
     try:
         queue.renew(db, im, user.id)
     except queue.LeaseError as e:
@@ -125,7 +120,7 @@ def renew_lease(image_id: str, db: Session = Depends(get_db), user: User = Depen
 
 @router.post("/images/{image_id}/release")
 def release(image_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    im, _ = _load(db, image_id)
+    im, _ = image_in_org(db, image_id, user)
     queue.release(db, im, user.id)
     return {"status": im.status}
 
@@ -134,7 +129,7 @@ def release(image_id: str, db: Session = Depends(get_db), user: User = Depends(c
 @router.put("/images/{image_id}/annotations")
 def put_annotations(image_id: str, body: AnnotationSetIn, db: Session = Depends(get_db),
                     user: User = Depends(current_user)):
-    im, project = _load(db, image_id)
+    im, project = image_in_org(db, image_id, user)
     _lease_or_409(im, user)
     try:
         res = save_annotations(db, im, project, user.id, [a.model_dump() for a in body.annotations], body.version)
@@ -150,7 +145,7 @@ def put_annotations(image_id: str, body: AnnotationSetIn, db: Session = Depends(
 
 @router.post("/images/{image_id}/submit")
 def submit_image(image_id: str, body: SubmitIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    im, project = _load(db, image_id)
+    im, project = image_in_org(db, image_id, user)
     _lease_or_409(im, user)
     if body.version is not None and body.version != im.version:
         raise HTTPException(409, f"image is at version {im.version}, client sent {body.version}")
@@ -168,7 +163,7 @@ def submit_image(image_id: str, body: SubmitIn, db: Session = Depends(get_db), u
 
 @router.post("/images/{image_id}/flag")
 def flag_image(image_id: str, body: FlagIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    im, _ = _load(db, image_id)
+    im, _ = image_in_org(db, image_id, user)
     _lease_or_409(im, user)
     im.flag_reason, im.flag_note = body.reason, body.note
     db.add(AnnotationEvent(image_id=im.id, user_id=user.id, action="flag", after=body.model_dump()))
@@ -178,7 +173,7 @@ def flag_image(image_id: str, body: FlagIn, db: Session = Depends(get_db), user:
 
 @router.post("/images/{image_id}/unflag")
 def unflag_image(image_id: str, body: UnflagIn, db: Session = Depends(get_db), user: User = Depends(require_manager)):
-    im, _ = _load(db, image_id)
+    im, _ = image_in_org(db, image_id, user)
     if im.status != ImageStatus.FLAGGED.value:
         raise HTTPException(400, "image is not flagged")
     if body.action == "skip":
@@ -194,7 +189,7 @@ def unflag_image(image_id: str, body: UnflagIn, db: Session = Depends(get_db), u
 @router.post("/images/{image_id}/qa")
 def qa_decision(image_id: str, body: QADecisionIn, db: Session = Depends(get_db),
                 user: User = Depends(require_reviewer)):
-    im, _ = _load(db, image_id)
+    im, _ = image_in_org(db, image_id, user)
     if not im.qa_pending:
         raise HTTPException(400, "image is not pending QA")
     try:
@@ -205,8 +200,9 @@ def qa_decision(image_id: str, body: QADecisionIn, db: Session = Depends(get_db)
 
 
 @router.get("/images/{image_id}/history")
-def history(image_id: str, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    users = {u.id: u.username for u in db.scalars(select(User))}
+def history(image_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    image_in_org(db, image_id, user)
+    users = {u.id: u.username for u in db.scalars(select(User).where(User.org_id == user.org_id))}
     return [
         {"id": e.id, "action": e.action, "annotation_id": e.annotation_id, "user": users.get(e.user_id or ""),
          "before": e.before, "after": e.after, "at": e.at}
