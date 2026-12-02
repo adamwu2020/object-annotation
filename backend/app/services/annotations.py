@@ -58,6 +58,8 @@ def serialize(ann: Annotation, project: Project, cats: dict[int, Category]) -> d
         "attributes": ann.attributes or {},
         "model_version": ann.model_version,
         "edited": ann.source == AnnSource.MODEL_EDITED.value,
+        # Consensus labeling: how many annotators drew this box and which classes they chose.
+        "consensus": (ann.original or {}).get("consensus"),
         # Other classes the model considered for this same box (e.g. truck for a car).
         "alternatives": [
             {"category_id": a["category_id"], "category": cats[a["category_id"]].name, "confidence": a["confidence"]}
@@ -106,19 +108,25 @@ class SaveResult:
 
 
 def save_annotations(
-    db: Session, image: Image, project: Project, user_id: str, items: list[dict], expected_version: int
+    db: Session, image: Image, project: Project, user_id: str, items: list[dict], expected_version: int,
+    target=None,
 ) -> SaveResult:
-    """Replace the image's annotation set with ``items`` (the client's full view).
+    """Replace an annotation set with ``items`` (the client's full view).
+
+    ``target`` is what holds the set: the image itself (its final annotations, the default) or a
+    ``LabelTask`` (one annotator's private copy during consensus labeling). Both have
+    ``.annotations`` and ``.version``.
 
     - Model boxes missing from ``items`` are kept with status ``rejected`` (for precision metrics).
     - Human boxes missing from ``items`` are deleted.
     - Model boxes whose geometry/class changed become ``model_edited``.
     Every change is written to the audit log.
     """
-    if image.version != expected_version:
-        raise ConflictError(f"image is at version {image.version}, client sent {expected_version}")
+    target = target if target is not None else image
+    if target.version != expected_version:
+        raise ConflictError(f"annotations are at version {target.version}, client sent {expected_version}")
     cats = category_map(db, project.id)
-    existing = {a.id: a for a in image.annotations}
+    existing = {a.id: a for a in target.annotations}
     seen: set[str] = set()
     changed = 0
     events: list[AnnotationEvent] = []
@@ -135,13 +143,15 @@ def save_annotations(
         ann_id = item.get("id")
         a = existing.get(ann_id) if ann_id else None
         if a is None:
+            reuse = (ann_id and len(ann_id) <= 32 and ann_id not in seen
+                     and db.get(Annotation, ann_id) is None)  # never collide with another set's box
             a = Annotation(
-                id=ann_id if ann_id and len(ann_id) <= 32 and ann_id not in seen else new_id(),
+                id=ann_id if reuse else new_id(), image_id=image.id,
                 category_id=cat_id, x=x, y=y, w=w, h=h, confidence=None,
                 source=AnnSource.HUMAN.value, status=status, attributes=attrs,
                 created_by=user_id, updated_by=user_id,
             )
-            image.annotations.append(a)
+            target.annotations.append(a)
             events.append(AnnotationEvent(image_id=image.id, annotation_id=a.id, user_id=user_id,
                                           action="create", after=_snapshot(a)))
             changed += 1
@@ -165,7 +175,7 @@ def save_annotations(
             continue
         before = _snapshot(a)
         if a.source == AnnSource.HUMAN.value:
-            image.annotations.remove(a)
+            target.annotations.remove(a)
         elif a.status != AnnStatus.REJECTED.value:
             a.status = AnnStatus.REJECTED.value
             a.updated_by = user_id
@@ -176,10 +186,10 @@ def save_annotations(
         changed += 1
 
     if changed:
-        image.version += 1
+        target.version += 1
         db.add_all(events)
-    return SaveResult(version=image.version, changed=changed,
-                      issues=sanity_check(image, project, cats))
+    return SaveResult(version=target.version, changed=changed,
+                      issues=sanity_check(image, project, cats, target.annotations))
 
 
 def _action(before: dict, after: dict) -> str:
@@ -193,13 +203,15 @@ def _action(before: dict, after: dict) -> str:
     return "attributes"
 
 
-def sanity_check(image: Image, project: Project, cats: dict[int, Category] | None = None) -> list[dict]:
+def sanity_check(image: Image, project: Project, cats: dict[int, Category] | None = None,
+                 annotations: list[Annotation] | None = None) -> list[dict]:
     """Automatic checks run on save/submit. ``error`` blocks submit, ``warning`` is advisory."""
     settings = {**DEFAULT_PROJECT_SETTINGS, **(project.settings or {})}
     min_size = float(settings["min_box_size"])
     dup_iou = float(settings["duplicate_iou"])
     issues: list[dict] = []
-    live = [a for a in image.annotations if a.status != AnnStatus.REJECTED.value]
+    anns = image.annotations if annotations is None else annotations
+    live = [a for a in anns if a.status != AnnStatus.REJECTED.value]
     for a in live:
         if a.w <= 0 or a.h <= 0:
             issues.append({"level": "error", "code": "zero_area", "annotation_id": a.id,
@@ -218,26 +230,34 @@ def sanity_check(image: Image, project: Project, cats: dict[int, Category] | Non
     return issues
 
 
-def submit(db: Session, image: Image, project: Project, user_id: str, accept_all: bool) -> list[dict]:
-    """Finish review of an image. Returns warnings; raises ValidationError on blocking issues."""
+def finalize_set(db: Session, image: Image, project: Project, annotations: list[Annotation],
+                 accept_all: bool) -> list[dict]:
+    """Resolve proposed boxes before a set is submitted. Low-band suggestions nobody promoted are
+    rejected; other proposed boxes are accepted with ``accept_all`` or reported. Raises
+    ValidationError on blocking issues; returns warnings."""
     cats = category_map(db, project.id)
     pending = []
-    for a in image.annotations:
+    for a in annotations:
         if a.status != AnnStatus.PROPOSED.value:
             continue
         high, medium = bands_for(project, cats.get(a.category_id))
         band = band_of(a.confidence, high, medium) if a.source != AnnSource.HUMAN.value else "human"
-        if band == "low":
+        if band == "low" and not (a.original or {}).get("consensus"):
             a.status = AnnStatus.REJECTED.value  # un-promoted suggestion
         elif accept_all:
             a.status = AnnStatus.ACCEPTED.value
         else:
             pending.append({"level": "error", "code": "needs_review", "annotation_id": a.id,
                             "message": "Box still needs to be confirmed or deleted."})
-    issues = pending + sanity_check(image, project, cats)
-    errors = [i for i in issues if i["level"] == "error"]
-    if errors:
+    issues = pending + sanity_check(image, project, cats, annotations)
+    if any(i["level"] == "error" for i in issues):
         raise ValidationError(issues)
+    return issues
+
+
+def submit(db: Session, image: Image, project: Project, user_id: str, accept_all: bool) -> list[dict]:
+    """Finish review of an image. Returns warnings; raises ValidationError on blocking issues."""
+    issues = finalize_set(db, image, project, image.annotations, accept_all)
 
     now = utcnow()
     was_qa_rejected = image.status == ImageStatus.QA_REJECTED.value or bool(image.qa_comment)

@@ -8,11 +8,11 @@ from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..models import AnnotationEvent, Image, ImageStatus, utcnow
+from ..models import AnnotationEvent, Image, ImageStatus, LabelTask, utcnow
 from .annotations import aware
 
 QUEUE_STATUSES = (ImageStatus.PRELABELED.value, ImageStatus.QA_REJECTED.value, ImageStatus.IN_REVIEW.value)
-QA_STATUSES = (ImageStatus.REVIEWED.value, ImageStatus.AUTO_ACCEPTED.value)
+QA_STATUSES = (ImageStatus.REVIEWED.value, ImageStatus.AUTO_ACCEPTED.value, ImageStatus.ADJUDICATION.value)
 
 
 class LeaseError(Exception):
@@ -142,10 +142,13 @@ def next_qa(db: Session, project_id: str, user_id: str, exclude: list[str] | Non
         Image.qa_pending.is_(True),
         or_(Image.reviewed_by.is_(None), Image.reviewed_by != user_id),  # no self-review
         _lease_free(user_id),
+        # Nobody settles a disagreement they took part in.
+        ~Image.tasks.any(LabelTask.user_id == user_id),
     )
     if exclude:
         q = q.where(Image.id.not_in(exclude))
-    q = q.order_by(case((Image.assignee_id == user_id, 0), else_=1), Image.reviewed_at)
+    q = q.order_by(case((Image.assignee_id == user_id, 0), else_=1),
+                   case((Image.status == ImageStatus.ADJUDICATION.value, 0), else_=1), Image.reviewed_at)
     for cid in list(db.scalars(q.limit(5))):
         if _claim(db, cid, user_id, QA_STATUSES, None):
             return db.get(Image, cid, populate_existing=True)

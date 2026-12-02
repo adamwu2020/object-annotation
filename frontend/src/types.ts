@@ -27,6 +27,8 @@ export interface Annotation {
   bbox: [number, number, number, number];
   confidence: number | null; band: Band; source: "model" | "human" | "model_edited";
   status: AnnStatus; attributes: Record<string, string | boolean>; edited?: boolean;
+  /** Consensus labeling: how many annotators drew this box, and the classes they chose. */
+  consensus?: { votes: number; of: number; classes: Record<string, number>; agreed: boolean } | null;
   /** Other classes the model considered for the same box, e.g. truck for a car. */
   alternatives?: { category_id: number; category: string; confidence: number }[];
 }
@@ -39,6 +41,9 @@ export interface ImageTask {
   meta: Record<string, unknown>; assignee: string | null; assigned_to: string | null; reviewed_by: string | null; qa_pending: boolean;
   qa_comment: string; flag_reason: string; flag_note: string; near_duplicate_of: string | null;
   annotations: Annotation[]; issues: Issue[];
+  /** Set when this is the current user's private copy during consensus labeling. */
+  task?: { id: string; status: "todo" | "in_progress" | "submitted" } | null;
+  consensus?: { annotators: number; submitted: number; agreement: number | null; users: (string | null)[] | null } | null;
 }
 
 export interface Job {
@@ -55,10 +60,11 @@ export interface DatasetVersion {
 export interface ImageRow {
   id: string; file_name: string; status: string; width: number; height: number; uncertainty: number;
   thumb_url: string | null; reviewed_by: string | null; assignee: string | null; assigned_to: string | null; flag_reason: string;
-  qa_pending: boolean; near_duplicate_of: string | null;
+  qa_pending: boolean; near_duplicate_of: string | null; agreement: number | null;
 }
 
 export interface AssignmentRow {
   user: string; role: Role; remaining: number; done: number; assigned_total: number; last_assigned_at: string | null;
+  consensus_todo: number; consensus_done: number; consensus_agreement: number | null;
 }
 export interface Assignments { unassigned: number; users: AssignmentRow[]; queue_mode: "pool" | "assigned_only" }

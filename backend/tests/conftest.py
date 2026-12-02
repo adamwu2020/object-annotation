@@ -18,7 +18,12 @@ def client(tmp_path, monkeypatch):
     config.reset_settings()
     db._engine = None
     db._SessionLocal = None
+    from backend.app.api import auth as auth_api
     from backend.app.main import create_app
+
+    # Sign-in / sign-up throttles are in-memory; start every test with a clean slate.
+    auth_api._failures.clear()
+    auth_api._registrations.clear()
 
     with TestClient(create_app()) as c:
         yield c

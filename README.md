@@ -393,6 +393,14 @@ CREATE TABLE annotation_event (   -- append-only audit trail
   at            TIMESTAMPTZ DEFAULT now()
 );
 
+CREATE TABLE label_task (         -- consensus labeling: one annotator's private copy of an image
+  id            UUID PRIMARY KEY,
+  image_id      UUID REFERENCES image(id),
+  user_id       UUID,
+  status        TEXT,            -- todo | in_progress | submitted
+  agreement     REAL             -- share of this annotator's boxes in the merged result
+);                               -- (annotation.task_id points here; NULL = the image's final set)
+
 CREATE TABLE dataset_version (    -- immutable export snapshot
   id            UUID PRIMARY KEY,
   project_id    UUID,
@@ -422,6 +430,8 @@ REST, JSON, versioned under `/api/v1`.
 | `GET`  | `/projects/{id}/assignments` | Per-user assigned / remaining / done, and the size of the unassigned pool. |
 | `POST` | `/projects/{id}/assignments` | Assign `count` images from the queue (most uncertain or oldest first), or specific `image_ids`, to a user. |
 | `POST` | `/projects/{id}/assignments/release` | Return a user's unfinished (or specific) images to the shared pool. |
+| `POST` | `/projects/{id}/consensus` | Have 2–5 `users` label the same images (`count` or `image_ids`) independently; merged automatically. |
+| `POST` | `/projects/{id}/consensus/cancel` | Remove a user's (or everyone's) unfinished independent-labeling tasks. |
 | `GET`  | `/images/{id}` | Image metadata + annotations. |
 | `PUT`  | `/images/{id}/annotations` | Replace annotation set (with `If-Match: version`). |
 | `PATCH`| `/annotations/{id}` | Edit a single box. |
@@ -498,7 +508,12 @@ Example COCO snippet:
 ## 11. Quality Control
 
 - **Gold-standard images**: a hidden set of expertly labeled images is mixed into annotator queues (~2–5 %). Scores (mAP / IoU-matched F1 vs. gold) are tracked per annotator.
-- **Consensus / overlap**: optionally route a % of images to 2 annotators; compute inter-annotator agreement (box IoU ≥ 0.5 + class match). Disagreements go to a reviewer.
+- **Consensus labeling** (implemented): an admin gives the same images to 2–5 annotators (**Team** tab, or select images on the **Images** tab → *Assign to several people…*).
+  - Each annotator labels a private copy of the pre-labels and never sees the others' boxes.
+  - When the last one submits, the results are merged. Boxes are matched across annotators at IoU ≥ 0.5 (one vote per annotator). A box is accepted when a strict majority drew it with the same class, and its position is the mean of their boxes.
+  - Full agreement → `REVIEWED`. Any disputed box → `ADJUDICATION`. There a reviewer who wasn't one of the annotators confirms or deletes each dashed box (it shows its votes, e.g. *1/2*) and approves.
+  - Metrics: per-image agreement (share of objects everyone agreed on) and per-annotator agreement with the merged result.
+  - An admin can remove someone who never finishes; the image is then merged from whoever submitted.
 - **QA sampling**: reviewers audit a random sample per annotator per batch; reject → back to queue with comments pinned to boxes.
 - **Automatic sanity checks** on submit: zero-area/out-of-bounds boxes, duplicate boxes (IoU > 0.9, same class), boxes below min size, missing required attributes.
 - **Speed anomaly detection**: flag annotators who "accept all" far faster than peers with lower gold scores.
@@ -606,7 +621,8 @@ object-annotation/
 | Metrics: throughput, review time, edit rate, model precision/recall, per class, per annotator, QA rate | ✅ |
 | Organizations: self-service registration, one admin per organization, strict tenant isolation (tested on every endpoint) | ✅ |
 | Roles: admin / annotator / reviewer per organization; signed short-lived image URLs | ✅ (no email verification or password reset by email yet) |
-| Bulk grid review, click-to-box (SAM), gold-standard scoring, consensus labeling, privacy blurring | ⏳ planned |
+| Consensus labeling: same image to 2–5 annotators, private copies, automatic majority merge, reviewer adjudication of disagreements, agreement metrics | ✅ |
+| Bulk grid review, click-to-box (SAM), gold-standard scoring, privacy blurring | ⏳ planned |
 | Active-learning retraining loop | ⏳ planned (re-pre-labeling with new weights is available: "Re-label unreviewed") |
 
 **Deliberate simplifications versus the design** (each sits behind an interface, so it can be swapped later):

@@ -16,6 +16,8 @@ from ..models import (
     AnnStatus,
     Category,
     Image,
+    ImageStatus,
+    LabelTask,
     Project,
     User,
     utcnow,
@@ -39,7 +41,7 @@ def project_metrics(db: Session, project: Project) -> dict:
     rows = db.execute(
         select(Annotation.category_id, Annotation.source, Annotation.status, Annotation.confidence, Annotation.original)
         .join(Image, Image.id == Annotation.image_id)
-        .where(Image.project_id == pid, Image.status.in_(approved))
+        .where(Image.project_id == pid, Image.status.in_(approved), Annotation.task_id.is_(None))
     ).all()
 
     visible = accepted_unchanged = edited = rejected = human_added = model_kept = relabeled = 0
@@ -94,7 +96,24 @@ def project_metrics(db: Session, project: Project) -> dict:
         per_annotator.append({"user": users.get(uid, uid), "images": n,
                               "avg_review_seconds": round(avg_s, 2) if avg_s else None, "qa_rejections": rejects})
 
+    cons_rows = db.execute(
+        select(LabelTask.user_id, func.avg(LabelTask.agreement), func.count())
+        .join(Image, Image.id == LabelTask.image_id)
+        .where(Image.project_id == pid, LabelTask.agreement.is_not(None)).group_by(LabelTask.user_id)
+    ).all()
+    agreements = [a for a in db.scalars(select(Image.agreement).where(
+        Image.project_id == pid, Image.agreement.is_not(None))) if a is not None]
+
     return {
+        "consensus": {
+            "images_merged": len(agreements),
+            "mean_agreement": round(statistics.fmean(agreements), 4) if agreements else None,
+            "in_progress": status_counts.get(ImageStatus.CONSENSUS.value, 0),
+            "needs_decision": status_counts.get(ImageStatus.ADJUDICATION.value, 0),
+            "per_annotator": sorted(
+                [{"user": users.get(uid, uid), "images": n, "agreement": round(a, 4)} for uid, a, n in cons_rows],
+                key=lambda r: -r["images"]),
+        },
         "status_counts": status_counts,
         "total_images": sum(status_counts.values()),
         "throughput": {"reviewed_last_hour": reviewed_1h, "reviewed_last_24h": reviewed_24h},

@@ -101,6 +101,18 @@ class AssignIn(BaseModel):
     reassign: bool = False  # with image_ids: also take images assigned to someone else
 
 
+class ConsensusIn(BaseModel):
+    users: list[str] = Field(min_length=2, max_length=5)  # usernames, labeled independently
+    count: int | None = Field(default=None, ge=1, le=100_000)
+    image_ids: list[str] | None = Field(default=None, max_length=10_000)
+    order: Literal["uncertainty", "oldest"] = "uncertainty"
+
+
+class ConsensusCancelIn(BaseModel):
+    user: str | None = None  # remove this annotator's unfinished consensus tasks
+    image_ids: list[str] | None = None
+
+
 class UnassignIn(BaseModel):
     user: str | None = None  # username; None = everyone
     image_ids: list[str] | None = None
