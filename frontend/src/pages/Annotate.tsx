@@ -188,11 +188,13 @@ export function Annotate({ project, mode, initialImageId, onExit }: Props) {
         useEditor.getState().acceptAll();
         await flush();
         const v = useEditor.getState().image?.version;
-        const r = await api<{ status: string; warnings: Issue[]; review_seconds: number | null }>(
+        const r = await api<{ status: string; warnings: Issue[]; review_seconds: number | null; image_status?: string }>(
           `/images/${img.id}/submit`, { body: { accept_all: true, version: v } });
         const warns = r.warnings.filter(w => w.level === "warning");
         if (warns.length) toast.info(`Submitted with ${warns.length} warning(s): ${warns[0].message}`);
         record(img, r.status, r.review_seconds);
+        if (r.image_status === "REVIEWED" && img.task) toast.info("Everyone has finished this image and agreed: it's done.");
+        if (r.image_status === "ADJUDICATION") toast.info("Everyone has finished this image; a reviewer will settle the boxes you disagreed on.");
       }
       await advance();
     } catch (e) {
@@ -298,8 +300,12 @@ export function Annotate({ project, mode, initialImageId, onExit }: Props) {
         case "h": s.toggleLow(); break;
         case "z": canvas.current?.zoomToSelected(); break;
         case "0": canvas.current?.fit(); break;
-        case "f": if (mode === "review") setDialog("flag"); break;
-        case "r": if (mode === "qa") setDialog("reject"); break;
+        case "f":
+          if (mode !== "review") break;
+          if (s.image?.task) toast.info("Images labeled by several annotators can't be flagged; skip it (S) instead.");
+          else setDialog("flag");
+          break;
+        case "r": if (mode === "qa" && s.image?.status !== "ADJUDICATION") setDialog("reject"); break;
         case "s": void skip(); break;
         case "?": setDialog("help"); break;
       }
@@ -351,6 +357,17 @@ export function Annotate({ project, mode, initialImageId, onExit }: Props) {
 
       <main className="stage-area">
         {img?.qa_comment && mode === "review" && <div className="banner warn">QA feedback: {img.qa_comment}</div>}
+        {img?.task && (
+          <div className="banner consensus">
+            <b>Independent labeling</b> — you're one of {img.consensus?.annotators ?? "several"} annotators on this image. Nobody sees anyone else's boxes; the results are merged automatically when all of you are done.
+            {img.task.status === "submitted" && " You already submitted this one; changes need another submit."}
+          </div>
+        )}
+        {mode === "qa" && img?.status === "ADJUDICATION" && (
+          <div className="banner warn">
+            <b>Annotators disagreed</b> ({img.consensus?.users?.filter(Boolean).join(", ")}). Solid boxes were agreed by a majority. For each <b>dashed</b> box, confirm it (<kbd>A</kbd>) or delete it (<kbd>D</kbd>); the label shows how many annotators drew it. Then approve.
+          </div>
+        )}
         {img?.near_duplicate_of && <div className="banner info">Near-duplicate of another image in this project.</div>}
         {empty ? (
           <div className="empty-state">
@@ -382,7 +399,9 @@ export function Annotate({ project, mode, initialImageId, onExit }: Props) {
                       <span className={`dot ${a.status === "accepted" ? "solid" : a.band === "low" ? "ghost" : "hollow"}`} style={{ borderColor: c?.color, background: a.status === "accepted" ? c?.color : undefined }} />
                       <span className="grow">{c?.name}{(a.edited || a.source === "model_edited") && " ✎"}</span>
                       {iss && <span className={`issue-dot ${iss.level}`} title={iss.message}>!</span>}
-                      <span className="muted mono">{a.confidence != null ? a.confidence.toFixed(2) : "human"}</span>
+                      <span className="muted mono" title={a.consensus ? Object.entries(a.consensus.classes).map(([k, v]) => `${k}: ${v}`).join(", ") : undefined}>
+                        {a.consensus ? `${a.consensus.votes}/${a.consensus.of} votes` : a.confidence != null ? a.confidence.toFixed(2) : "human"}
+                      </span>
                     </li>
                   );
                 })}
@@ -464,6 +483,7 @@ export function Annotate({ project, mode, initialImageId, onExit }: Props) {
               {img.model_version && <div className="ellipsis">model {img.model_version}</div>}
               {img.assigned_to && <div>assigned to {img.assigned_to}</div>}
               {img.reviewed_by && <div>reviewed by {img.reviewed_by}</div>}
+              {img.consensus?.agreement != null && <div>annotator agreement {(img.consensus.agreement * 100).toFixed(0)}%</div>}
             </section>
           </>
         )}
@@ -477,12 +497,12 @@ export function Annotate({ project, mode, initialImageId, onExit }: Props) {
             </button>
             <button disabled={!img} onClick={() => ed.setDrawMode(!ed.drawMode)} className={ed.drawMode ? "active" : ""}>New box <kbd>B</kbd></button>
             <button disabled={!img} onClick={() => void skip()}>Skip <kbd>S</kbd></button>
-            <button disabled={!img} onClick={() => setDialog("flag")}>Flag <kbd>F</kbd></button>
+            {!img?.task && <button disabled={!img} onClick={() => setDialog("flag")}>Flag <kbd>F</kbd></button>}
           </>
         ) : (
           <>
             <button className="primary" disabled={!img || busy} onClick={() => void acceptAllAndNext()}>Approve &amp; next <kbd>Space</kbd></button>
-            <button className="danger" disabled={!img} onClick={() => setDialog("reject")}>Reject <kbd>R</kbd></button>
+            {img?.status !== "ADJUDICATION" && <button className="danger" disabled={!img} onClick={() => setDialog("reject")}>Reject <kbd>R</kbd></button>}
             <button disabled={!img} onClick={() => ed.setDrawMode(!ed.drawMode)} className={ed.drawMode ? "active" : ""}>New box <kbd>B</kbd></button>
             <button disabled={!img} onClick={() => void skip()}>Skip <kbd>S</kbd></button>
           </>

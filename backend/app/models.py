@@ -70,6 +70,10 @@ class ImageStatus(str, Enum):
     QA_REJECTED = "QA_REJECTED"
     FLAGGED = "FLAGGED"
     SKIPPED = "SKIPPED"
+    # Consensus labeling: several annotators label the image independently ...
+    CONSENSUS = "CONSENSUS"
+    # ... and they disagreed, so a reviewer settles the disputed boxes.
+    ADJUDICATION = "ADJUDICATION"
 
 
 # Images an annotator can be handed from the work queue.
@@ -191,11 +195,42 @@ class Image(TimestampMixin, Base):
     flag_reason: Mapped[str] = mapped_column(String(32), default="")
     flag_note: Mapped[str] = mapped_column(Text, default="")
     meta: Mapped[dict] = mapped_column(JSON, default=dict)  # capture time, GPS, camera, sequence, ...
+    # Consensus labeling: share of merged boxes all annotators agreed on (None = not a consensus image).
+    agreement: Mapped[float | None] = mapped_column(Float, nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=0)
     last_exported_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
+    # The image's own (final / ground-truth) annotation set. Per-annotator consensus copies live on
+    # LabelTask and are excluded here, so export, metrics and pre-labeling never see them.
     annotations: Mapped[list[Annotation]] = relationship(
-        back_populates="image", cascade="all, delete-orphan", order_by="Annotation.created_at"
+        primaryjoin="and_(Image.id == foreign(Annotation.image_id), Annotation.task_id.is_(None))",
+        cascade="all, delete-orphan", order_by="Annotation.created_at", overlaps="image,annotations",
+    )
+    tasks: Mapped[list[LabelTask]] = relationship(
+        back_populates="image", cascade="all, delete-orphan", order_by="LabelTask.created_at"
+    )
+
+
+class LabelTask(TimestampMixin, Base):
+    """One annotator's independent labeling of an image (consensus labeling)."""
+
+    __tablename__ = "label_task"
+    __table_args__ = (UniqueConstraint("image_id", "user_id"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    image_id: Mapped[str] = mapped_column(ForeignKey("image.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="todo")  # todo | in_progress | submitted
+    version: Mapped[int] = mapped_column(Integer, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    review_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Share of this annotator's boxes that ended up in the agreed result (set when the image is merged).
+    agreement: Mapped[float | None] = mapped_column(Float, nullable=True)
+    assigned_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    image: Mapped[Image] = relationship(back_populates="tasks")
+    annotations: Mapped[list[Annotation]] = relationship(
+        cascade="all, delete-orphan", order_by="Annotation.created_at", overlaps="annotations"
     )
 
 
@@ -203,6 +238,8 @@ class Annotation(TimestampMixin, Base):
     __tablename__ = "annotation"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     image_id: Mapped[str] = mapped_column(ForeignKey("image.id", ondelete="CASCADE"), index=True)
+    # Set for an annotator's private copy during consensus labeling; None for the image's final set.
+    task_id: Mapped[str | None] = mapped_column(ForeignKey("label_task.id", ondelete="CASCADE"), nullable=True, index=True)
     category_id: Mapped[int] = mapped_column(ForeignKey("category.id"))
     # Absolute pixels, top-left origin.
     x: Mapped[float] = mapped_column(Float)
@@ -220,7 +257,7 @@ class Annotation(TimestampMixin, Base):
     updated_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
-    image: Mapped[Image] = relationship(back_populates="annotations")
+    image: Mapped[Image] = relationship(overlaps="annotations")
     category: Mapped[Category] = relationship()
 
 

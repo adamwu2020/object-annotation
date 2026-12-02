@@ -220,3 +220,14 @@ button.link.danger { color: var(--bad); }
 .login .hint { font-weight: 400; opacity: .8; }
 .field-error { color: var(--bad); font-size: 12px; }
 .login input[aria-invalid=true] { border-color: var(--bad); }
+
+/* consensus labeling */
+.s-CONSENSUS { color: var(--accent); }
+.s-ADJUDICATION { color: var(--warn); font-weight: 600; }
+.banner.consensus { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.banner kbd { margin-left: 0; }
+.people-picker { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.chip-check { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px 3px 6px; border: 1px solid var(--border); border-radius: 14px; cursor: pointer; font-size: 13px; background: var(--surface); }
+.chip-check.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.chip-check input { margin: 0; }
+.selection-bar .sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }

@@ -208,7 +208,8 @@ function Box({ a, cat, selected, k, interactive, onSelect, onChange }: BoxProps)
   const ghost = a.band === "low" && a.status === "proposed";
   const pending = needsReview(a);
   const dash = ghost ? [2, 4] : pending ? [8, 5] : undefined;
-  const conf = a.confidence != null ? ` ${a.confidence.toFixed(2)}` : "";
+  // Consensus boxes show votes ("2/3") instead of model confidence.
+  const conf = a.consensus ? ` ${a.consensus.votes}/${a.consensus.of}` : a.confidence != null ? ` ${a.confidence.toFixed(2)}` : "";
   const label = `${cat?.name ?? "?"}${conf}${a.edited || a.source === "model_edited" ? " ✎" : ""}`;
 
   return (

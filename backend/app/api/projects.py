@@ -11,9 +11,9 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import current_user, get_project, job_in_org, require_manager, user_in_org, version_in_org
 from ..models import Category, DatasetVersion, Image, ImageStatus, Job, Project, User
-from ..schemas import AssignIn, CategoryIn, ExportIn, PrelabelIn, ProjectIn, ProjectPatch, QASampleIn, UnassignIn
+from ..schemas import AssignIn, CategoryIn, ConsensusCancelIn, ConsensusIn, ExportIn, PrelabelIn, ProjectIn, ProjectPatch, QASampleIn, UnassignIn
 from ..security import sign_file_url
-from ..services import jobs, queue
+from ..services import consensus, jobs, queue
 from ..services.export import normalize_options
 from ..services.metrics import project_metrics
 from ..services.preprocess import ingest_image
@@ -42,7 +42,8 @@ def project_out(db: Session, p: Project, with_counts: bool = True, user: User | 
             select(Image.status, func.count()).where(Image.project_id == p.id).group_by(Image.status)).all())
     if user is not None:
         out["assigned_to_me"] = db.scalar(select(func.count()).where(
-            Image.project_id == p.id, Image.assigned_to == user.id, Image.status.in_(queue.ASSIGNABLE_STATUSES)))
+            Image.project_id == p.id, Image.assigned_to == user.id, Image.status.in_(queue.ASSIGNABLE_STATUSES))
+        ) + consensus.open_task_count(db, p.id, user.id)
     return out
 
 
@@ -192,7 +193,7 @@ def list_images(
             "id": im.id, "file_name": im.file_name, "status": im.status, "width": im.width, "height": im.height,
             "uncertainty": im.uncertainty, "thumb_url": sign_file_url(im.thumb_key) if im.thumb_key else None,
             "reviewed_by": users.get(im.reviewed_by or ""), "assignee": users.get(im.assignee_id or ""),
-            "assigned_to": users.get(im.assigned_to or ""),
+            "assigned_to": users.get(im.assigned_to or ""), "agreement": im.agreement,
             "flag_reason": im.flag_reason, "qa_pending": im.qa_pending, "near_duplicate_of": im.near_duplicate_of,
         })
     return {"total": db.scalar(cq), "items": items}
@@ -229,10 +230,12 @@ def list_assignments(project: Project = Depends(get_project), db: Session = Depe
     pool = summary.pop("__pool__")
     users = list(db.scalars(select(User).where(User.active.is_(True), User.org_id == me.org_id)
                             .order_by(User.username)))
+    tasks = consensus.task_counts(db, project.id)
     rows = []
     for u in users:
         s = summary.get(u.id, {"remaining": 0, "done": 0, "assigned_total": 0, "last_assigned_at": None})
-        rows.append({"user": u.username, "role": u.role, **s})
+        t = tasks.get(u.id, {"consensus_todo": 0, "consensus_done": 0, "consensus_agreement": None})
+        rows.append({"user": u.username, "role": u.role, **s, **t})
     return {"unassigned": pool["remaining"], "users": rows,
             "queue_mode": (project.settings or {}).get("queue_mode", "pool")}
 
@@ -252,6 +255,27 @@ def release_assignments(body: UnassignIn, project: Project = Depends(get_project
                         me: User = Depends(require_manager)):
     uid = user_in_org(db, body.user, me).id if body.user else None
     return {"unassigned": queue.unassign(db, project.id, uid, me.id, body.image_ids)}
+
+
+@router.post("/projects/{project_id}/consensus")
+def create_consensus(body: ConsensusIn, project: Project = Depends(get_project), db: Session = Depends(get_db),
+                     me: User = Depends(require_manager)):
+    """Have several annotators label the same images independently; results are merged automatically."""
+    if (body.count is None) == (body.image_ids is None):
+        raise HTTPException(400, "give either count or image_ids")
+    user_ids = [user_in_org(db, name, me).id for name in body.users]
+    try:
+        n = consensus.create_consensus(db, project, user_ids, me.id, body.image_ids, body.count, body.order)
+    except consensus.ConsensusError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"images": n, "users": body.users}
+
+
+@router.post("/projects/{project_id}/consensus/cancel")
+def cancel_consensus(body: ConsensusCancelIn, project: Project = Depends(get_project), db: Session = Depends(get_db),
+                     me: User = Depends(require_manager)):
+    uid = user_in_org(db, body.user, me).id if body.user else None
+    return {"cancelled": consensus.cancel_tasks(db, project, me.id, uid, body.image_ids)}
 
 
 @router.post("/projects/{project_id}/qa/sample")
