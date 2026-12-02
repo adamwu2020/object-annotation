@@ -336,3 +336,36 @@ def test_same_object_two_classes_becomes_one_box_with_alternative(client, admin,
         "version": img["version"], "annotations": [{**box, "category_id": truck}]})
     assert r.json()["annotations"][0]["category"] == "truck"
     assert client.post(f"{API}/images/{img['id']}/submit", json={"accept_all": True}, headers=admin).status_code == 200
+
+
+def test_login_is_rate_limited(client, monkeypatch):
+    from backend.app.api import auth
+
+    auth._failures.clear()
+    monkeypatch.setattr(auth.get_settings(), "login_max_failures", 3)
+    for _ in range(3):
+        assert client.post(f"{API}/auth/login", json={"username": "admin", "password": "nope"}).status_code == 401
+    r = client.post(f"{API}/auth/login", json={"username": "admin", "password": "pw-admin"})
+    assert r.status_code == 429, "correct password is still refused while throttled"
+    auth._failures.clear()
+    assert client.post(f"{API}/auth/login", json={"username": "admin", "password": "pw-admin"}).status_code == 200
+
+
+def test_production_refuses_weak_admin_password(tmp_path, monkeypatch):
+    import pytest
+
+    from backend.app import config, db
+    from backend.app.main import seed_admin
+
+    monkeypatch.setenv("ANNOTATOR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ANNOTATOR_PRODUCTION", "1")
+    monkeypatch.setenv("ANNOTATOR_ADMIN_PASSWORD", "admin")
+    config.reset_settings()
+    db.init_engine()
+    with pytest.raises(RuntimeError, match="weak password"):
+        seed_admin()
+    monkeypatch.setenv("ANNOTATOR_ADMIN_PASSWORD", "a-long-enough-secret")
+    config.reset_settings()
+    seed_admin()
+    db._engine = db._SessionLocal = None
+    config.reset_settings()

@@ -31,6 +31,10 @@ class Settings:
     inference_batch: int = field(default_factory=lambda: int(_env("INFERENCE_BATCH", "16")))
     device: str = field(default_factory=lambda: _env("DEVICE", ""))  # "" = auto (cuda > mps > cpu)
     run_jobs_inline: bool = field(default_factory=lambda: _env("RUN_JOBS_INLINE", "0") == "1")
+    # Production mode (set in the Docker image): refuse insecure defaults.
+    production: bool = field(default_factory=lambda: _env("PRODUCTION", "0") == "1")
+    login_max_failures: int = field(default_factory=lambda: int(_env("LOGIN_MAX_FAILURES", "10")))
+    login_window_seconds: int = field(default_factory=lambda: int(_env("LOGIN_WINDOW_SECONDS", "900")))
 
     def __post_init__(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
