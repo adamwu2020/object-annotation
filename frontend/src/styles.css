@@ -207,8 +207,6 @@ kbd {
 .banner-card { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 16px; }
 .selection-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 4px 14px rgba(0,0,0,.12); }
 .thumb { position: relative; }
-.thumb .pick { position: absolute; top: 6px; left: 6px; z-index: 2; background: var(--surface); border-radius: 4px; padding: 2px 4px; display: flex; opacity: .85; }
-.thumb.selected .img { outline: 3px solid var(--accent); outline-offset: -3px; }
 label.radio { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; cursor: pointer; }
 label.radio input { margin-top: 4px; }
 button.link.danger { color: var(--bad); }

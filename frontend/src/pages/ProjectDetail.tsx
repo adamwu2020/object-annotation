@@ -48,7 +48,7 @@ export function ProjectDetail({ project, user, reload, onAnnotate, onQA, onBack 
       {!isManager(user) && !!project.assigned_to_me && (
         <div className="banner-card">You have <b>{project.assigned_to_me}</b> image{project.assigned_to_me === 1 ? "" : "s"} assigned. <b>Start annotating</b> gives you those first.</div>
       )}
-      {tab === "images" && <Images project={project} user={user} onOpen={onAnnotate} />}
+      {tab === "images" && <Images project={project} user={user} onOpen={onAnnotate} onGoTeam={() => setTab("team")} />}
       {tab === "team" && <Team project={project} user={user} reload={reload} />}
       {tab === "export" && <Export project={project} />}
       {tab === "settings" && <Settings project={project} reload={reload} />}
@@ -312,53 +312,19 @@ function MetricsPanel({ m }: { m: Metrics }) {
 }
 
 // ---------------------------------------------------------------- images
-function Images({ project, user, onOpen }: { project: Project; user: User; onOpen: (id: string) => void }) {
+function Images({ project, user, onOpen, onGoTeam }: { project: Project; user: User; onOpen: (id: string) => void; onGoTeam: () => void }) {
   const [status, setStatus] = useState("");
   const [assigned, setAssigned] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [users, setUsers] = useState<User[]>([]);
-  const [target, setTarget] = useState("");
-  const [multi, setMulti] = useState<string[] | null>(null);  // people picked for independent labeling
   const manager = isManager(user);
-  useEffect(() => {
-    if (manager) api<User[]>("/users").then(u => { setUsers(u); setTarget(t => t || (u.find(x => x.role === "annotator")?.username ?? u[0]?.username ?? "")); }).catch(() => {});
-  }, [manager]);
+  useEffect(() => { if (manager) api<User[]>("/users").then(setUsers).catch(() => {}); }, [manager]);
   const [page, setPage] = useState(0);
-  const [data, setData] = useState<{ total: number; items: ImageRow[] } | null>(null);
+  const [data, setData] = useState<{ total: number; items: BoardRow[] } | null>(null);
   const toast = useToasts();
   const PAGE = 60;
   const load = useCallback(() =>
-    api<{ total: number; items: ImageRow[] }>(`/projects/${project.id}/images?offset=${page * PAGE}&limit=${PAGE}${status ? `&status=${status}` : ""}${assigned ? `&assigned=${encodeURIComponent(assigned)}` : ""}`)
+    api<{ total: number; items: BoardRow[] }>(`/projects/${project.id}/images?offset=${page * PAGE}&limit=${PAGE}${status ? `&status=${status}` : ""}${assigned ? `&assigned=${encodeURIComponent(assigned)}` : ""}`)
       .then(setData).catch(e => toast.error(errorMessage(e))), [project.id, page, status, assigned]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggle = (id: string) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  async function assignSelected(to: string | null) {
-    const image_ids = [...selected];
-    try {
-      if (to) {
-        const r = await api<{ assigned: number }>(`/projects/${project.id}/assignments`, { body: { user: to, image_ids, reassign: true } });
-        const skipped = image_ids.length - r.assigned;
-        toast.info(`Assigned ${r.assigned} to ${to}${skipped ? ` · ${skipped} skipped (already theirs, finished, or open in someone's editor)` : ""}`);
-      } else {
-        const r = await api<{ unassigned: number }>(`/projects/${project.id}/assignments/release`, { body: { image_ids } });
-        toast.info(`Returned ${r.unassigned} to the shared queue`);
-      }
-      setSelected(new Set());
-      void load();
-    } catch (e) { toast.error(errorMessage(e)); }
-  }
-
-  async function consensusSelected() {
-    if (!multi || multi.length < 2) { toast.error("Pick at least 2 annotators"); return; }
-    try {
-      const r = await api<{ images: number }>(`/projects/${project.id}/consensus`, { body: { users: multi, image_ids: [...selected] } });
-      const skipped = selected.size - r.images;
-      toast.info(`${r.images} image${r.images === 1 ? "" : "s"} will be labeled independently by ${multi.join(", ")}` +
-        (skipped ? ` · ${skipped} skipped (only pre-labeled images nobody is working on can be used)` : ""));
-      setSelected(new Set()); setMulti(null);
-      void load();
-    } catch (e) { toast.error(errorMessage(e)); }
-  }
   useEffect(() => { void load(); }, [load]);
 
   return (
@@ -368,54 +334,21 @@ function Images({ project, user, onOpen }: { project: Project; user: User; onOpe
           <option value="">All statuses</option>
           {STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)} {project.status_counts[s] ? `(${project.status_counts[s]})` : ""}</option>)}
         </select>
-        <select value={assigned} onChange={e => { setAssigned(e.target.value); setPage(0); setSelected(new Set()); }}>
+        <select value={assigned} onChange={e => { setAssigned(e.target.value); setPage(0); }}>
           <option value="">Anyone</option>
           <option value="me">Assigned to me</option>
           {manager && <option value="none">Unassigned</option>}
           {manager && users.map(u => <option key={u.id} value={u.username}>Assigned to {u.username}</option>)}
         </select>
         <div className="grow" />
-        {manager && data && data.items.length > 0 && (
-          <button className="ghost" onClick={() => setSelected(selected.size ? new Set() : new Set(data.items.map(i => i.id)))}>
-            {selected.size ? "Clear selection" : "Select page"}
-          </button>
-        )}
+        {manager && <span className="small muted">To assign images, use the <button className="link" onClick={onGoTeam}>Team tab</button>.</span>}
         {data && <span className="muted small">{data.total} images</span>}
         <button className="ghost" disabled={page === 0} onClick={() => setPage(p => p - 1)}>‹</button>
         <button className="ghost" disabled={!data || (page + 1) * PAGE >= data.total} onClick={() => setPage(p => p + 1)}>›</button>
       </div>
-      {manager && selected.size > 0 && (
-        <div className="selection-bar">
-          <b>{selected.size} selected</b>
-          <span className="muted">Assign to</span>
-          <select value={target} onChange={e => setTarget(e.target.value)}>
-            {users.map(u => <option key={u.id} value={u.username}>{u.username} ({u.role})</option>)}
-          </select>
-          <button className="primary" disabled={!target} onClick={() => void assignSelected(target)}>Assign</button>
-          <button onClick={() => void assignSelected(null)}>Unassign</button>
-          <span className="sep" />
-          {multi === null ? (
-            <button onClick={() => setMulti([])}>Assign to several people…</button>
-          ) : (
-            <>
-              <span className="muted">Label independently by</span>
-              <PeoplePicker users={users} value={multi} onChange={setMulti} />
-              <button className="primary" disabled={multi.length < 2 || multi.length > 5} onClick={() => void consensusSelected()}>
-                Assign to {multi.length || "…"}
-              </button>
-              <button className="ghost" onClick={() => setMulti(null)}>Cancel</button>
-            </>
-          )}
-        </div>
-      )}
       <div className="thumb-grid">
         {data?.items.map(im => (
-          <div key={im.id} className={`thumb${selected.has(im.id) ? " selected" : ""}`}>
-            {manager && (
-              <label className="pick" title="Select">
-                <input type="checkbox" checked={selected.has(im.id)} onChange={() => toggle(im.id)} />
-              </label>
-            )}
+          <div key={im.id} className="thumb">
             <button className="img" onClick={() => onOpen(im.id)} title="Open in editor">
               {im.thumb_url ? <img src={im.thumb_url} alt={im.file_name} loading="lazy" /> : <div className="ph" />}
             </button>
@@ -426,7 +359,11 @@ function Images({ project, user, onOpen }: { project: Project; user: User; onOpe
               {im.qa_pending && <span className="status s-QA">qa</span>}
               {im.near_duplicate_of && <span className="status s-dup" title="Near-duplicate of another image">dup</span>}
             </div>
-            {im.assigned_to && <div className="small muted ellipsis">→ {im.assigned_to}</div>}
+            {im.annotators.length > 0 && (
+              <div className="small muted ellipsis" title={im.annotators.length > 1 ? "Labeled separately by each person" : undefined}>
+                → {im.annotators.map(a => a.user).join(", ")}
+              </div>
+            )}
             {im.status === "FLAGGED" && (
               <div className="small">
                 <span className="muted">{im.flag_reason}</span>
