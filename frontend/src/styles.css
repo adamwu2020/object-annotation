@@ -231,3 +231,20 @@ button.link.danger { color: var(--bad); }
 .chip-check.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .chip-check input { margin: 0; }
 .selection-bar .sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }
+
+/* assignment board */
+.board .selection-bar { position: static; margin: 12px 0 4px; }
+.board .hint-line { flex-basis: 100%; }
+.table-scroll { overflow-x: auto; }
+.board-table tbody tr { cursor: pointer; }
+.board-table tbody tr:hover { background: var(--surface-2); }
+.board-table tbody tr.sel { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.board-table th.check, .board-table td.check { width: 32px; }
+.board-table td { max-width: 360px; }
+.row.nowrap { flex-wrap: nowrap; }
+img.mini, span.mini { width: 48px; height: 36px; object-fit: cover; border-radius: 3px; flex: none; background: var(--canvas); display: inline-block; }
+.people { display: flex; flex-wrap: wrap; gap: 4px; }
+.person { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); white-space: nowrap; }
+.person.shared { border-style: dashed; }
+.person i { font-style: normal; margin-left: 4px; color: var(--muted); }
+.person.p-submitted, .person.p-done { color: var(--good); border-color: color-mix(in srgb, var(--good) 50%, var(--border)); }

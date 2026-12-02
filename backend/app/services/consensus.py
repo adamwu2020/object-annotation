@@ -65,28 +65,39 @@ def create_consensus(db: Session, project: Project, user_ids: list[str], by_user
         q = q.limit(max(0, count or 0))
     n = 0
     for im in db.scalars(q):
-        source = [a for a in im.annotations if a.status != AnnStatus.REJECTED.value]
-        for uid in user_ids:
-            task = LabelTask(id=new_id(), image_id=im.id, user_id=uid, assigned_by=by_user_id)
-            for a in source:
-                task.annotations.append(Annotation(
-                    id=new_id(), image_id=im.id, category_id=a.category_id, x=a.x, y=a.y, w=a.w, h=a.h,
-                    confidence=a.confidence, source=a.source, model_version=a.model_version, status=a.status,
-                    attributes=dict(a.attributes or {}),
-                    # Remember which model proposal this copy came from, so merging can credit the model.
-                    original={**(a.original or {}), "from": a.id} if a.source != AnnSource.HUMAN.value else None,
-                ))
-            im.tasks.append(task)
-        im.status = ImageStatus.CONSENSUS.value
-        im.assigned_to = im.assigned_at = None
-        im.assignee_id = im.lease_expires_at = im.lease_started_at = None
-        im.agreement = None
-        im.version += 1
-        db.add(AnnotationEvent(image_id=im.id, user_id=by_user_id, action="consensus_assign",
-                               after={"users": user_ids}))
+        start_consensus_on(db, im, user_ids, by_user_id)
         n += 1
     db.commit()
     return n
+
+
+def add_task(image: Image, user_id: str, by_user_id: str) -> LabelTask:
+    """Give one annotator a private copy of the image's current (pre-label) annotations."""
+    task = LabelTask(id=new_id(), image_id=image.id, user_id=user_id, assigned_by=by_user_id)
+    for a in image.annotations:
+        if a.status == AnnStatus.REJECTED.value:
+            continue
+        task.annotations.append(Annotation(
+            id=new_id(), image_id=image.id, category_id=a.category_id, x=a.x, y=a.y, w=a.w, h=a.h,
+            confidence=a.confidence, source=a.source, model_version=a.model_version, status=a.status,
+            attributes=dict(a.attributes or {}),
+            # Remember which model proposal this copy came from, so merging can credit the model.
+            original={**(a.original or {}), "from": a.id} if a.source != AnnSource.HUMAN.value else None,
+        ))
+    image.tasks.append(task)
+    return task
+
+
+def start_consensus_on(db: Session, im: Image, user_ids: list[str], by_user_id: str) -> None:
+    for uid in user_ids:
+        add_task(im, uid, by_user_id)
+    im.status = ImageStatus.CONSENSUS.value
+    im.assigned_to = im.assigned_at = None
+    im.assignee_id = im.lease_expires_at = im.lease_started_at = None
+    im.agreement = None
+    im.version += 1
+    db.add(AnnotationEvent(image_id=im.id, user_id=by_user_id, action="consensus_assign",
+                           after={"users": user_ids}))
 
 
 def open_task_for(db: Session, image: Image, user_id: str) -> LabelTask | None:
