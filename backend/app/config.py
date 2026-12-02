@@ -35,6 +35,9 @@ class Settings:
     production: bool = field(default_factory=lambda: _env("PRODUCTION", "0") == "1")
     login_max_failures: int = field(default_factory=lambda: int(_env("LOGIN_MAX_FAILURES", "10")))
     login_window_seconds: int = field(default_factory=lambda: int(_env("LOGIN_WINDOW_SECONDS", "900")))
+    # Public self-service sign-up of new organizations.
+    allow_registration: bool = field(default_factory=lambda: _env("ALLOW_REGISTRATION", "1") == "1")
+    registrations_per_ip_per_hour: int = field(default_factory=lambda: int(_env("REGISTRATIONS_PER_IP_PER_HOUR", "5")))
 
     def __post_init__(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)

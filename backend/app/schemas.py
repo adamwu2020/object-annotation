@@ -11,10 +11,23 @@ class LoginIn(BaseModel):
     password: str
 
 
+USERNAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$"
+
+
 class UserIn(BaseModel):
-    username: str = Field(min_length=2, max_length=64)
-    password: str = Field(min_length=4)
-    role: Literal["admin", "manager", "annotator", "reviewer"] = "annotator"
+    """A user created by an organization's admin. Each organization has exactly one admin."""
+
+    username: str = Field(pattern=USERNAME_PATTERN)
+    password: str = Field(min_length=8, max_length=200)
+    role: Literal["annotator", "reviewer"] = "annotator"
+    email: str = Field(default="", max_length=254)
+
+
+class RegisterIn(BaseModel):
+    org_name: str = Field(min_length=2, max_length=120)
+    email: str = Field(min_length=3, max_length=254)
+    admin_name: str = Field(pattern=USERNAME_PATTERN)
+    password: str = Field(min_length=10, max_length=200)
 
 
 class CategoryIn(BaseModel):

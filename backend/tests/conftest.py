@@ -56,9 +56,10 @@ def project(client, admin):
 
 
 def add_user(client, admin, name, role="annotator"):
-    r = client.post("/api/v1/users", json={"username": name, "password": "pw-" + name, "role": role}, headers=admin)
+    pw = f"pw-{name}-secret"
+    r = client.post("/api/v1/users", json={"username": name, "password": pw, "role": role}, headers=admin)
     assert r.status_code == 201, r.text
-    return login(client, name, "pw-" + name)
+    return login(client, name, pw)
 
 
 def upload(client, headers, project_id, seeds, prelabel=True):

@@ -18,8 +18,8 @@ cd frontend && npm install && npm run build && cd ..
 
 # 3. Run
 uvicorn backend.app.main:app --port 8000
-# open http://localhost:8000 and sign in as admin / admin
-# (set ANNOTATOR_ADMIN_PASSWORD before the first start to choose another password)
+# open http://localhost:8000 and sign in as admin / admin (in the "Default organization"),
+# or click "Create an organization" to register your own
 ```
 
 Then: **create a project → drop street images onto "Add images" → wait for pre-labeling → Start annotating.**
@@ -59,7 +59,9 @@ Test the image locally: `docker build -t street-annotator . && docker run -p 100
 | `ANNOTATOR_LEASE_MINUTES` | `10` | Work-queue lease length (renewed automatically while the editor is open) |
 | `ANNOTATOR_ADMIN_PASSWORD` | `admin` | Password of the `admin` user created on first start |
 | `ANNOTATOR_SECRET_KEY` | generated | Signs auth tokens and image URLs. Stored in `data/.secret_key` if not set |
-| `ANNOTATOR_PRODUCTION` | `0` (`1` in Docker) | Refuse to create the first admin with a weak password |
+| `ANNOTATOR_PRODUCTION` | `0` (`1` in Docker) | Refuse a weak first-admin password. If `ANNOTATOR_ADMIN_PASSWORD` is unset, no admin is seeded and the first organization is created through registration |
+| `ANNOTATOR_ALLOW_REGISTRATION` | `1` | Set to `0` to turn off public organization sign-up |
+| `ANNOTATOR_REGISTRATIONS_PER_IP_PER_HOUR` | `5` | Sign-up throttle |
 | `ANNOTATOR_LOGIN_MAX_FAILURES` | `10` | Failed sign-ins per IP / username within `ANNOTATOR_LOGIN_WINDOW_SECONDS` (900) before returning 429 |
 
 The interactive API docs are at `http://localhost:8000/docs`.
@@ -107,9 +109,11 @@ The interactive API docs are at `http://localhost:8000/docs`.
 
 ## 2. Users & Roles
 
+**Organizations (tenants).** Anyone can register an organization at `/#/register` with an organization name, email, admin name and admin password. That creates the organization and its **single admin**. Users and projects belong to exactly one organization. Members never see, or even learn the existence of, another organization's projects, images, jobs, exports or users: such requests return *404 Not Found*. Sign-in names are unique across the whole platform.
+
 | Role | Responsibilities |
 |------|------------------|
-| **Admin** | Manage users, projects, taxonomy, model versions, storage. |
+| **Admin** (exactly one per organization) | Create annotators and reviewers for the organization. Manage projects, taxonomy and settings. |
 | **Project Manager** | Create projects, upload datasets, configure auto-label thresholds, assign batches, run exports, monitor quality metrics. |
 | **Annotator** | Review pre-labeled images; accept, edit, add, or delete boxes; flag ambiguous images. |
 | **Reviewer (QA)** | Audit a sample of annotator output; approve or send back with comments. |
@@ -409,6 +413,8 @@ REST, JSON, versioned under `/api/v1`.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
+| `POST` | `/auth/register` | Public: create an organization and its admin (rate-limited per IP); returns a token. |
+| `POST` | `/users` | Org admin: add an annotator or reviewer to their own organization. |
 | `POST` | `/projects` | Create project (taxonomy, thresholds, model). |
 | `POST` | `/projects/{id}/images` | Get pre-signed upload URLs / register uploaded images. |
 | `POST` | `/projects/{id}/prelabel` | Enqueue auto-labeling for images (all or filtered). |
@@ -598,7 +604,8 @@ object-annotation/
 | QA sampling, reviewer approve/reject with comment, rework loop | ✅ |
 | Export: COCO, YOLO, Pascal VOC, CSV; stratified group-aware split; immutable dataset versions with manifest | ✅ |
 | Metrics: throughput, review time, edit rate, model precision/recall, per class, per annotator, QA rate | ✅ |
-| Roles: admin / manager / annotator / reviewer; signed short-lived image URLs | ✅ (all projects visible to all users; per-project RBAC not yet) |
+| Organizations: self-service registration, one admin per organization, strict tenant isolation (tested on every endpoint) | ✅ |
+| Roles: admin / annotator / reviewer per organization; signed short-lived image URLs | ✅ (no email verification or password reset by email yet) |
 | Bulk grid review, click-to-box (SAM), gold-standard scoring, consensus labeling, privacy blurring | ⏳ planned |
 | Active-learning retraining loop | ⏳ planned (re-pre-labeling with new weights is available: "Re-label unreviewed") |
 
@@ -610,6 +617,7 @@ object-annotation/
 - **Taxonomy:** each project owns its own copy of the categories (`category.project_id`), rather than a shared `taxonomy` table.
 - **Export state:** exporting does not move images to an `EXPORTED` state; `image.last_exported_at` is set instead, so the same images can go into several dataset versions.
 - **Schema changes:** new columns are added to existing databases automatically at startup (`db._add_missing_columns`). Alembic would be needed for renames or type changes.
+- **Pre-organization data:** users and projects created before organizations existed move into a "Default organization" at startup. Extra legacy admins become managers, keeping one admin per organization.
 - **Upload:** direct multipart upload to the API instead of pre-signed upload URLs.
 
 ---

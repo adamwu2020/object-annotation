@@ -23,6 +23,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
         <label>Password<input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" /></label>
         {err && <p className="error">{err}</p>}
         <button className="primary" type="submit">Sign in</button>
+        <p className="small muted center">New here? <a href="#/register">Create an organization</a></p>
       </form>
     </div>
   );

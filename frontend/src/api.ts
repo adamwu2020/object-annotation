@@ -54,6 +54,10 @@ export function errorMessage(e: unknown): string {
     const d = e.detail as { issues?: { message?: string; code: string }[] } | string | null;
     if (typeof d === "string") return d;
     if (d && typeof d === "object" && "issues" in d && d.issues) return d.issues.map(i => i.message ?? i.code).join("; ");
+    if (d && typeof d === "object" && "message" in d) return String((d as { message: string }).message);
+    if (Array.isArray(d)) {  // FastAPI validation errors
+      return d.map((x: { loc?: string[]; msg?: string }) => `${x.loc?.[x.loc.length - 1] ?? ""}: ${x.msg ?? ""}`).join("; ");
+    }
     return e.message;
   }
   return e instanceof Error ? e.message : String(e);

@@ -94,10 +94,24 @@ class TimestampMixin:
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
+class Organization(TimestampMixin, Base):
+    """A tenant. Users and projects belong to exactly one organization; nothing is shared across them."""
+
+    __tablename__ = "organization"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(120))
+    # Lower-cased, whitespace-collapsed name: organization names are unique ignoring case.
+    name_key: Mapped[str] = mapped_column(String(120), unique=True)
+    email: Mapped[str] = mapped_column(String(254), default="")
+
+
 class User(TimestampMixin, Base):
     __tablename__ = "user"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    # Usernames are global (they are the sign-in name), but users only ever see their own organization.
     username: Mapped[str] = mapped_column(String(64), unique=True)
+    org_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    email: Mapped[str] = mapped_column(String(254), default="")
     password_hash: Mapped[str] = mapped_column(String(256))
     role: Mapped[str] = mapped_column(String(16), default=Role.ANNOTATOR.value)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -107,6 +121,7 @@ class Project(TimestampMixin, Base):
     __tablename__ = "project"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(200))
+    org_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     description: Mapped[str] = mapped_column(Text, default="")
     settings: Mapped[dict] = mapped_column(JSON, default=dict)
     created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)

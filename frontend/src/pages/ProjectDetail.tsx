@@ -492,7 +492,7 @@ function Team({ project, user, reload }: { project: Project; user: User; reload:
         <form className="card" onSubmit={async e => {
           e.preventDefault();
           const username = newUser.username.trim();
-          if (!username || newUser.password.length < 4) { toast.error("Username and a password of at least 4 characters are required"); return; }
+          if (!username || newUser.password.length < 8) { toast.error("Username and a password of at least 8 characters are required"); return; }
           try {
             await api("/users", { body: { username, password: newUser.password, role: newUser.role } });
             if (newUser.count > 0) await assign(username, newUser.count);

@@ -212,3 +212,11 @@ kbd {
 label.radio { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; cursor: pointer; }
 label.radio input { margin-top: 4px; }
 button.link.danger { color: var(--bad); }
+
+/* organizations */
+.org-name { font-size: 13px; color: var(--muted); padding-left: 12px; border-left: 1px solid var(--border); }
+.center { text-align: center; }
+.login .card.register { width: min(420px, 100%); }
+.login .hint { font-weight: 400; opacity: .8; }
+.field-error { color: var(--bad); font-size: 12px; }
+.login input[aria-invalid=true] { border-color: var(--bad); }

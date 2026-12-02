@@ -1,5 +1,6 @@
 export type Role = "admin" | "manager" | "annotator" | "reviewer";
-export interface User { id: string; username: string; role: Role; active: boolean }
+export interface Organization { id: string; name: string; email: string }
+export interface User { id: string; username: string; role: Role; active: boolean; email?: string; org?: Organization }
 
 export interface Category {
   id: number; name: string; supercategory: string; color: string; hotkey: number | null;

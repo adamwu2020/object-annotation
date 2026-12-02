@@ -61,12 +61,12 @@ export function Projects({ user, onOpen }: { user: User; onOpen: (id: string) =>
           })}
         </div>
       )}
-      {user.role === "admin" && <UsersAdmin />}
+      {user.role === "admin" && <UsersAdmin orgName={user.org?.name ?? "your organization"} />}
     </div>
   );
 }
 
-function UsersAdmin() {
+function UsersAdmin({ orgName }: { orgName: string }) {
   const [users, setUsers] = useState<User[]>([]);
   const [form, setForm] = useState({ username: "", password: "", role: "annotator" });
   const toast = useToasts();
@@ -74,20 +74,22 @@ function UsersAdmin() {
   useEffect(() => { void load(); }, []);
   return (
     <section className="card">
-      <h2>Users</h2>
+      <h2>People in {orgName}</h2>
+      <p className="small muted">You are this organization's admin. Add annotators (they review images) and reviewers (they do QA). They can only see this organization's projects.</p>
       <table className="table">
         <thead><tr><th>User</th><th>Role</th></tr></thead>
         <tbody>{users.map(u => <tr key={u.id}><td>{u.username}</td><td>{u.role}</td></tr>)}</tbody>
       </table>
       <form className="row" onSubmit={async e => {
         e.preventDefault();
+        if (form.password.length < 8) { toast.error("Password must be at least 8 characters"); return; }
         try { await api("/users", { body: form }); setForm({ username: "", password: "", role: "annotator" }); void load(); toast.info("User created"); }
         catch (ex) { toast.error(errorMessage(ex)); }
       }}>
         <input placeholder="username" value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} />
         <input placeholder="password" type="password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
         <select value={form.role} onChange={e => setForm({ ...form, role: e.target.value })}>
-          {["annotator", "reviewer", "manager", "admin"].map(r => <option key={r}>{r}</option>)}
+          {["annotator", "reviewer"].map(r => <option key={r}>{r}</option>)}
         </select>
         <button type="submit">Add user</button>
       </form>

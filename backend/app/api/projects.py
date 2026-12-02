@@ -9,7 +9,7 @@ from ml.detectors import AVAILABLE as DETECTORS
 
 from ..config import get_settings
 from ..db import get_db
-from ..deps import current_user, get_project, require_manager
+from ..deps import current_user, get_project, job_in_org, require_manager, user_in_org, version_in_org
 from ..models import Category, DatasetVersion, Image, ImageStatus, Job, Project, User
 from ..schemas import AssignIn, CategoryIn, ExportIn, PrelabelIn, ProjectIn, ProjectPatch, QASampleIn, UnassignIn
 from ..security import sign_file_url
@@ -64,7 +64,8 @@ def detectors(_: User = Depends(current_user)):
 
 @router.get("/projects")
 def list_projects(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    return [project_out(db, p, user=user) for p in db.scalars(select(Project).order_by(Project.created_at.desc()))]
+    return [project_out(db, p, user=user) for p in db.scalars(
+        select(Project).where(Project.org_id == user.org_id).order_by(Project.created_at.desc()))]
 
 
 @router.post("/projects", status_code=201)
@@ -81,7 +82,7 @@ def create_project(body: ProjectIn, db: Session = Depends(get_db), user: User = 
     detector = body.settings.get("detector")
     if detector and detector not in DETECTORS:
         raise HTTPException(400, f"detector must be one of {DETECTORS}")
-    p = Project(name=body.name, description=body.description, created_by=user.id,
+    p = Project(name=body.name, description=body.description, created_by=user.id, org_id=user.org_id,
                 settings={**DEFAULT_PROJECT_SETTINGS, "detector": get_settings().default_detector, **body.settings})
     p.categories = categories_from_spec(spec)
     db.add(p)
@@ -177,7 +178,7 @@ def list_images(
     cq = select(func.count()).select_from(Image).where(Image.project_id == project.id)
     if status:
         q, cq = q.where(Image.status == status), cq.where(Image.status == status)
-    users = {u.id: u.username for u in db.scalars(select(User))}
+    users = {u.id: u.username for u in db.scalars(select(User).where(User.org_id == user.org_id))}
     if assigned:
         if assigned == "none":
             cond = Image.assigned_to.is_(None)
@@ -210,11 +211,8 @@ def list_jobs(project: Project = Depends(get_project), db: Session = Depends(get
 
 
 @router.get("/jobs/{job_id}")
-def get_job(job_id: str, db: Session = Depends(get_db), _: User = Depends(current_user)):
-    j = db.get(Job, job_id)
-    if j is None:
-        raise HTTPException(404, "job not found")
-    return job_out(j)
+def get_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return job_out(job_in_org(db, job_id, user))
 
 
 @router.get("/projects/{project_id}/metrics")
@@ -224,19 +222,13 @@ def metrics(project: Project = Depends(get_project), db: Session = Depends(get_d
 
 
 # ---------------------------------------------------------------- assignments
-def _user_by_name(db: Session, username: str) -> User:
-    u = db.scalar(select(User).where(User.username == username))
-    if u is None or not u.active:
-        raise HTTPException(404, f"user {username!r} not found")
-    return u
-
-
 @router.get("/projects/{project_id}/assignments")
 def list_assignments(project: Project = Depends(get_project), db: Session = Depends(get_db),
-                     _: User = Depends(require_manager)):
+                     me: User = Depends(require_manager)):
     summary = queue.assignment_summary(db, project.id)
     pool = summary.pop("__pool__")
-    users = list(db.scalars(select(User).where(User.active.is_(True)).order_by(User.username)))
+    users = list(db.scalars(select(User).where(User.active.is_(True), User.org_id == me.org_id)
+                            .order_by(User.username)))
     rows = []
     for u in users:
         s = summary.get(u.id, {"remaining": 0, "done": 0, "assigned_total": 0, "last_assigned_at": None})
@@ -250,7 +242,7 @@ def assign(body: AssignIn, project: Project = Depends(get_project), db: Session 
            me: User = Depends(require_manager)):
     if (body.count is None) == (body.image_ids is None):
         raise HTTPException(400, "give either count or image_ids")
-    target = _user_by_name(db, body.user)
+    target = user_in_org(db, body.user, me)
     n = queue.assign_batch(db, project.id, target.id, me.id, body.count, body.image_ids, body.order, body.reassign)
     return {"assigned": n, "user": target.username}
 
@@ -258,19 +250,16 @@ def assign(body: AssignIn, project: Project = Depends(get_project), db: Session 
 @router.post("/projects/{project_id}/assignments/release")
 def release_assignments(body: UnassignIn, project: Project = Depends(get_project), db: Session = Depends(get_db),
                         me: User = Depends(require_manager)):
-    uid = _user_by_name(db, body.user).id if body.user else None
+    uid = user_in_org(db, body.user, me).id if body.user else None
     return {"unassigned": queue.unassign(db, project.id, uid, me.id, body.image_ids)}
 
 
 @router.post("/projects/{project_id}/qa/sample")
 def qa_sample(body: QASampleIn, project: Project = Depends(get_project), db: Session = Depends(get_db),
-              _: User = Depends(require_manager)):
+              me: User = Depends(require_manager)):
     annotator_id = None
     if body.annotator:
-        u = db.scalar(select(User).where(User.username == body.annotator))
-        if u is None:
-            raise HTTPException(404, "annotator not found")
-        annotator_id = u.id
+        annotator_id = user_in_org(db, body.annotator, me).id
     n = queue.sample_for_qa(db, project.id, body.rate, annotator_id, body.seed)
     pending = db.scalar(select(func.count()).where(Image.project_id == project.id, Image.qa_pending.is_(True)))
     return {"sampled": n, "qa_pending": pending}
@@ -304,9 +293,9 @@ def list_exports(project: Project = Depends(get_project), db: Session = Depends(
 
 
 @router.get("/exports/{version_id}/download")
-def download_export(version_id: str, db: Session = Depends(get_db), _: User = Depends(require_manager)):
-    v = db.get(DatasetVersion, version_id)
-    if v is None or not v.storage_key:
+def download_export(version_id: str, db: Session = Depends(get_db), user: User = Depends(require_manager)):
+    v = version_in_org(db, version_id, user)
+    if not v.storage_key:
         raise HTTPException(404, "export not found")
     path = get_storage().path(v.storage_key)
     project = db.get(Project, v.project_id)
