@@ -48,7 +48,7 @@ export function ProjectDetail({ project, user, reload, onAnnotate, onQA, onBack 
       {!isManager(user) && !!project.assigned_to_me && (
         <div className="banner-card">You have <b>{project.assigned_to_me}</b> image{project.assigned_to_me === 1 ? "" : "s"} assigned. <b>Start annotating</b> gives you those first.</div>
       )}
-      {tab === "images" && <Images project={project} user={user} onOpen={onAnnotate} />}
+      {tab === "images" && <Images project={project} user={user} onOpen={onAnnotate} onGoTeam={() => setTab("team")} />}
       {tab === "team" && <Team project={project} user={user} reload={reload} />}
       {tab === "export" && <Export project={project} />}
       {tab === "settings" && <Settings project={project} reload={reload} />}
@@ -312,53 +312,19 @@ function MetricsPanel({ m }: { m: Metrics }) {
 }
 
 // ---------------------------------------------------------------- images
-function Images({ project, user, onOpen }: { project: Project; user: User; onOpen: (id: string) => void }) {
+function Images({ project, user, onOpen, onGoTeam }: { project: Project; user: User; onOpen: (id: string) => void; onGoTeam: () => void }) {
   const [status, setStatus] = useState("");
   const [assigned, setAssigned] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [users, setUsers] = useState<User[]>([]);
-  const [target, setTarget] = useState("");
-  const [multi, setMulti] = useState<string[] | null>(null);  // people picked for independent labeling
   const manager = isManager(user);
-  useEffect(() => {
-    if (manager) api<User[]>("/users").then(u => { setUsers(u); setTarget(t => t || (u.find(x => x.role === "annotator")?.username ?? u[0]?.username ?? "")); }).catch(() => {});
-  }, [manager]);
+  useEffect(() => { if (manager) api<User[]>("/users").then(setUsers).catch(() => {}); }, [manager]);
   const [page, setPage] = useState(0);
-  const [data, setData] = useState<{ total: number; items: ImageRow[] } | null>(null);
+  const [data, setData] = useState<{ total: number; items: BoardRow[] } | null>(null);
   const toast = useToasts();
   const PAGE = 60;
   const load = useCallback(() =>
-    api<{ total: number; items: ImageRow[] }>(`/projects/${project.id}/images?offset=${page * PAGE}&limit=${PAGE}${status ? `&status=${status}` : ""}${assigned ? `&assigned=${encodeURIComponent(assigned)}` : ""}`)
+    api<{ total: number; items: BoardRow[] }>(`/projects/${project.id}/images?offset=${page * PAGE}&limit=${PAGE}${status ? `&status=${status}` : ""}${assigned ? `&assigned=${encodeURIComponent(assigned)}` : ""}`)
       .then(setData).catch(e => toast.error(errorMessage(e))), [project.id, page, status, assigned]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggle = (id: string) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  async function assignSelected(to: string | null) {
-    const image_ids = [...selected];
-    try {
-      if (to) {
-        const r = await api<{ assigned: number }>(`/projects/${project.id}/assignments`, { body: { user: to, image_ids, reassign: true } });
-        const skipped = image_ids.length - r.assigned;
-        toast.info(`Assigned ${r.assigned} to ${to}${skipped ? ` · ${skipped} skipped (already theirs, finished, or open in someone's editor)` : ""}`);
-      } else {
-        const r = await api<{ unassigned: number }>(`/projects/${project.id}/assignments/release`, { body: { image_ids } });
-        toast.info(`Returned ${r.unassigned} to the shared queue`);
-      }
-      setSelected(new Set());
-      void load();
-    } catch (e) { toast.error(errorMessage(e)); }
-  }
-
-  async function consensusSelected() {
-    if (!multi || multi.length < 2) { toast.error("Pick at least 2 annotators"); return; }
-    try {
-      const r = await api<{ images: number }>(`/projects/${project.id}/consensus`, { body: { users: multi, image_ids: [...selected] } });
-      const skipped = selected.size - r.images;
-      toast.info(`${r.images} image${r.images === 1 ? "" : "s"} will be labeled independently by ${multi.join(", ")}` +
-        (skipped ? ` · ${skipped} skipped (only pre-labeled images nobody is working on can be used)` : ""));
-      setSelected(new Set()); setMulti(null);
-      void load();
-    } catch (e) { toast.error(errorMessage(e)); }
-  }
   useEffect(() => { void load(); }, [load]);
 
   return (
@@ -368,54 +334,21 @@ function Images({ project, user, onOpen }: { project: Project; user: User; onOpe
           <option value="">All statuses</option>
           {STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)} {project.status_counts[s] ? `(${project.status_counts[s]})` : ""}</option>)}
         </select>
-        <select value={assigned} onChange={e => { setAssigned(e.target.value); setPage(0); setSelected(new Set()); }}>
+        <select value={assigned} onChange={e => { setAssigned(e.target.value); setPage(0); }}>
           <option value="">Anyone</option>
           <option value="me">Assigned to me</option>
           {manager && <option value="none">Unassigned</option>}
           {manager && users.map(u => <option key={u.id} value={u.username}>Assigned to {u.username}</option>)}
         </select>
         <div className="grow" />
-        {manager && data && data.items.length > 0 && (
-          <button className="ghost" onClick={() => setSelected(selected.size ? new Set() : new Set(data.items.map(i => i.id)))}>
-            {selected.size ? "Clear selection" : "Select page"}
-          </button>
-        )}
+        {manager && <span className="small muted">To assign images, use the <button className="link" onClick={onGoTeam}>Team tab</button>.</span>}
         {data && <span className="muted small">{data.total} images</span>}
         <button className="ghost" disabled={page === 0} onClick={() => setPage(p => p - 1)}>‹</button>
         <button className="ghost" disabled={!data || (page + 1) * PAGE >= data.total} onClick={() => setPage(p => p + 1)}>›</button>
       </div>
-      {manager && selected.size > 0 && (
-        <div className="selection-bar">
-          <b>{selected.size} selected</b>
-          <span className="muted">Assign to</span>
-          <select value={target} onChange={e => setTarget(e.target.value)}>
-            {users.map(u => <option key={u.id} value={u.username}>{u.username} ({u.role})</option>)}
-          </select>
-          <button className="primary" disabled={!target} onClick={() => void assignSelected(target)}>Assign</button>
-          <button onClick={() => void assignSelected(null)}>Unassign</button>
-          <span className="sep" />
-          {multi === null ? (
-            <button onClick={() => setMulti([])}>Assign to several people…</button>
-          ) : (
-            <>
-              <span className="muted">Label independently by</span>
-              <PeoplePicker users={users} value={multi} onChange={setMulti} />
-              <button className="primary" disabled={multi.length < 2 || multi.length > 5} onClick={() => void consensusSelected()}>
-                Assign to {multi.length || "…"}
-              </button>
-              <button className="ghost" onClick={() => setMulti(null)}>Cancel</button>
-            </>
-          )}
-        </div>
-      )}
       <div className="thumb-grid">
         {data?.items.map(im => (
-          <div key={im.id} className={`thumb${selected.has(im.id) ? " selected" : ""}`}>
-            {manager && (
-              <label className="pick" title="Select">
-                <input type="checkbox" checked={selected.has(im.id)} onChange={() => toggle(im.id)} />
-              </label>
-            )}
+          <div key={im.id} className="thumb">
             <button className="img" onClick={() => onOpen(im.id)} title="Open in editor">
               {im.thumb_url ? <img src={im.thumb_url} alt={im.file_name} loading="lazy" /> : <div className="ph" />}
             </button>
@@ -426,7 +359,11 @@ function Images({ project, user, onOpen }: { project: Project; user: User; onOpe
               {im.qa_pending && <span className="status s-QA">qa</span>}
               {im.near_duplicate_of && <span className="status s-dup" title="Near-duplicate of another image">dup</span>}
             </div>
-            {im.assigned_to && <div className="small muted ellipsis">→ {im.assigned_to}</div>}
+            {im.annotators.length > 0 && (
+              <div className="small muted ellipsis" title={im.annotators.length > 1 ? "Labeled separately by each person" : undefined}>
+                → {im.annotators.map(a => a.user).join(", ")}
+              </div>
+            )}
             {im.status === "FLAGGED" && (
               <div className="small">
                 <span className="muted">{im.flag_reason}</span>
@@ -450,26 +387,12 @@ function Images({ project, user, onOpen }: { project: Project; user: User; onOpe
 function Team({ project, user, reload }: { project: Project; user: User; reload: () => Promise<void> }) {
   const toast = useToasts();
   const [data, setData] = useState<Assignments | null>(null);
-  const [form, setForm] = useState({ user: "", count: 25, order: "uncertainty" });
-  const [newUser, setNewUser] = useState({ username: "", password: "", role: "annotator", count: 25 });
-  const [cons, setCons] = useState<{ users: string[]; count: number; order: string }>({ users: [], count: 10, order: "uncertainty" });
-  const load = useCallback(() => api<Assignments>(`/projects/${project.id}/assignments`).then(d => {
-    setData(d);
-    setForm(f => {
-      // Default to an annotator (not the admin), and never more images than are available.
-      const chosen = d.users.find(u => u.user === f.user);
-      const annotator = d.users.find(u => u.role === "annotator");
-      const user = !chosen || (chosen.role === "admin" && annotator) ? annotator?.user ?? d.users[0]?.user ?? "" : f.user;
-      return { ...f, user, count: Math.max(1, Math.min(f.count, d.unassigned || 1)) };
-    });
-  }).catch(e => toast.error(errorMessage(e))), [project.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [newUser, setNewUser] = useState({ username: "", password: "", role: "annotator" });
+  const [boardKey, setBoardKey] = useState(0);  // bump to make the board reload
+  const load = useCallback(() => api<Assignments>(`/projects/${project.id}/assignments`).then(setData)
+    .catch(e => toast.error(errorMessage(e))), [project.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void load(); }, [load]);
-
-  async function assign(username: string, count: number, order = form.order) {
-    const r = await api<{ assigned: number }>(`/projects/${project.id}/assignments`, { body: { user: username, count, order } });
-    toast.info(r.assigned ? `Assigned ${r.assigned} image${r.assigned === 1 ? "" : "s"} to ${username}` : "No unassigned images left to assign");
-    await load();
-  }
+  const changed = async () => { await load(); await reload(); setBoardKey(k => k + 1); };
 
   async function setMode(mode: "pool" | "assigned_only") {
     const prev = data?.queue_mode;
@@ -489,31 +412,31 @@ function Team({ project, user, reload }: { project: Project; user: User; reload:
 
   return (
     <>
+      <AssignmentBoard key={boardKey} project={project} people={data.users.map(u => ({ username: u.user, role: u.role }))} onChanged={changed} />
+
       <div className="two-col">
-        <form className="card" onSubmit={async e => {
-          e.preventDefault();
-          if (!form.user) return;
-          try { await assign(form.user, form.count); } catch (ex) { toast.error(errorMessage(ex)); }
-        }}>
-          <h2>Assign work</h2>
-          <p className="small muted"><b>{data.unassigned}</b> unreviewed image{data.unassigned === 1 ? "" : "s"} not assigned to anyone.</p>
-          <div className="row">
-            <span>Give</span>
-            <input type="number" min={1} max={Math.max(1, data.unassigned)} value={form.count} onChange={e => setForm({ ...form, count: Number(e.target.value) })} />
-            <span>images to</span>
-            <select value={form.user} onChange={e => setForm({ ...form, user: e.target.value })}>
-              {data.users.map(u => <option key={u.user} value={u.user}>{u.user} ({u.role})</option>)}
-            </select>
-          </div>
-          <label className="inline">Pick
-            <select value={form.order} onChange={e => setForm({ ...form, order: e.target.value })}>
-              <option value="uncertainty">most uncertain first</option>
-              <option value="oldest">oldest first</option>
-            </select>
-          </label>
-          <div className="row"><button className="primary" type="submit" disabled={!data.unassigned || !form.user}>Assign</button></div>
-          <p className="small muted">To hand-pick images, select them on the <b>Images</b> tab.</p>
-        </form>
+        <section className="card">
+          <h2>Team</h2>
+          <table className="table">
+            <thead><tr><th>User</th><th>Role</th><th>Progress</th><th className="num">To do</th><th className="num">Done</th>
+              <th className="num" title="Images this person labels alongside others">Shared</th>
+              <th className="num" title="How often this person's boxes matched the agreed result">Agreement</th></tr></thead>
+            <tbody>
+              {workers.map(u => (
+                <tr key={u.user}>
+                  <td>{u.user}</td>
+                  <td className="muted">{u.role}</td>
+                  <td><div className="progress"><div style={{ width: u.assigned_total ? `${(100 * u.done) / u.assigned_total}%` : 0 }} /></div></td>
+                  <td className="num">{u.remaining}</td>
+                  <td className="num">{u.done}</td>
+                  <td className="num">{u.consensus_todo || ""}</td>
+                  <td className="num">{u.consensus_agreement != null ? `${Math.round(u.consensus_agreement * 100)}%` : ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="small muted">{data.unassigned} unfinished image{data.unassigned === 1 ? "" : "s"} not assigned to anyone.</p>
+        </section>
 
         <section className="card">
           <h2>Who gets which images</h2>
@@ -525,78 +448,9 @@ function Team({ project, user, reload }: { project: Project; user: User; reload:
             <input type="radio" name="qm" checked={data.queue_mode === "assigned_only"} onChange={() => void setMode("assigned_only")} />
             <span><b>Assigned only</b><br /><span className="small muted">Annotators only see images assigned to them. Good for onboarding new annotators with a small trial batch.</span></span>
           </label>
-          <p className="small muted">Images assigned to one person are never given to someone else. QA rejections go back to whoever made them.</p>
+          <p className="small muted">An image assigned to one person is never given to anyone else. Images given to several people are labeled by each of them separately and merged; disagreements go to a reviewer. QA rejections go back to whoever made them.</p>
         </section>
       </div>
-
-      <form className="card" onSubmit={async e => {
-        e.preventDefault();
-        if (cons.users.length < 2) { toast.error("Pick at least 2 annotators"); return; }
-        try {
-          const r = await api<{ images: number }>(`/projects/${project.id}/consensus`, { body: { users: cons.users, count: cons.count, order: cons.order } });
-          toast.info(r.images ? `${r.images} image${r.images === 1 ? "" : "s"} will be labeled independently by ${cons.users.join(", ")}` : "No unassigned pre-labeled images available");
-          setCons({ ...cons, users: [] });
-          await load(); await reload();
-        } catch (ex) { toast.error(errorMessage(ex)); }
-      }}>
-        <h2>Same images, several annotators</h2>
-        <p className="small muted">
-          Each person labels the image on their own, without seeing the others' boxes. When all of them are done, the results are merged:
-          a box is kept when a majority drew it with the same class. If they disagree, the image goes to a reviewer (<b>QA review</b>) to decide.
-          Useful for training new annotators and for measuring label quality.
-        </p>
-        <PeoplePicker users={data.users.map(u => ({ username: u.user, role: u.role }))} value={cons.users} onChange={v => setCons({ ...cons, users: v })} />
-        <div className="row">
-          <span>Give</span>
-          <input type="number" min={1} value={cons.count} onChange={e => setCons({ ...cons, count: Number(e.target.value) })} />
-          <span>images to each of the {cons.users.length || "selected"} people,</span>
-          <select value={cons.order} onChange={e => setCons({ ...cons, order: e.target.value })}>
-            <option value="uncertainty">most uncertain first</option>
-            <option value="oldest">oldest first</option>
-          </select>
-          <button className="primary" type="submit" disabled={cons.users.length < 2 || cons.users.length > 5 || !data.unassigned}>Assign</button>
-        </div>
-        <p className="small muted">2–5 people. To choose specific images, select them on the <b>Images</b> tab and use “Assign to several people…”.</p>
-      </form>
-
-      <section className="card">
-        <h2>Team</h2>
-        <table className="table">
-          <thead><tr><th>User</th><th>Role</th><th>Progress</th><th className="num">To do</th><th className="num">Done</th>
-            <th className="num" title="Images this person labels independently alongside others">Shared to do</th>
-            <th className="num" title="How often this person's boxes matched the agreed result">Agreement</th><th /></tr></thead>
-          <tbody>
-            {workers.map(u => (
-              <tr key={u.user}>
-                <td>{u.user}</td>
-                <td className="muted">{u.role}</td>
-                <td><div className="progress"><div style={{ width: u.assigned_total ? `${(100 * u.done) / u.assigned_total}%` : 0 }} /></div></td>
-                <td className="num">{u.remaining}</td>
-                <td className="num">{u.done}</td>
-                <td className="num">{u.consensus_todo || ""}</td>
-                <td className="num">{u.consensus_agreement != null ? `${Math.round(u.consensus_agreement * 100)}%` : ""}</td>
-                <td className="row end">
-                  <button className="link" disabled={!data.unassigned} onClick={() => void assign(u.user, 25).catch(e => toast.error(errorMessage(e)))}>+25</button>
-                  {u.remaining > 0 && (
-                    <button className="link danger" onClick={async () => {
-                      if (!confirm(`Return ${u.user}'s ${u.remaining} unfinished image(s) to the shared queue?`)) return;
-                      try { await api(`/projects/${project.id}/assignments/release`, { body: { user: u.user } }); await load(); }
-                      catch (e) { toast.error(errorMessage(e)); }
-                    }}>Unassign</button>
-                  )}
-                  {u.consensus_todo > 0 && (
-                    <button className="link danger" title="Remove this person from images still being labeled independently" onClick={async () => {
-                      if (!confirm(`Remove ${u.user} from ${u.consensus_todo} shared image(s)? Images everyone else has finished are merged right away.`)) return;
-                      try { await api(`/projects/${project.id}/consensus/cancel`, { body: { user: u.user } }); await load(); await reload(); }
-                      catch (e) { toast.error(errorMessage(e)); }
-                    }}>Remove from shared</button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
 
       {user.role === "admin" && (
         <form className="card" onSubmit={async e => {
@@ -605,13 +459,13 @@ function Team({ project, user, reload }: { project: Project; user: User; reload:
           if (!username || newUser.password.length < 8) { toast.error("Username and a password of at least 8 characters are required"); return; }
           try {
             await api("/users", { body: { username, password: newUser.password, role: newUser.role } });
-            if (newUser.count > 0) await assign(username, newUser.count);
-            else { toast.info(`Created ${username}`); await load(); }
-            setNewUser({ username: "", password: "", role: "annotator", count: newUser.count });
+            toast.info(`Created ${username}. Select images above to give them work.`);
+            setNewUser({ username: "", password: "", role: "annotator" });
+            await changed();
           } catch (ex) { toast.error(errorMessage(ex)); }
         }}>
           <h2>Add a new annotator</h2>
-          <p className="small muted">Creates the account and, optionally, gives them a first batch right away. Share the username and password with them.</p>
+          <p className="small muted">Creates the account in this organization. Share the username and password with them, then assign images above.</p>
           <div className="row">
             <input placeholder="username" value={newUser.username} onChange={e => setNewUser({ ...newUser, username: e.target.value })} autoComplete="off" />
             <input placeholder="password" type="password" value={newUser.password} onChange={e => setNewUser({ ...newUser, password: e.target.value })} autoComplete="new-password" />
@@ -619,12 +473,148 @@ function Team({ project, user, reload }: { project: Project; user: User; reload:
               <option value="annotator">annotator</option>
               <option value="reviewer">reviewer</option>
             </select>
-            <label className="inline">first batch <input type="number" min={0} value={newUser.count} onChange={e => setNewUser({ ...newUser, count: Number(e.target.value) })} /></label>
             <button className="primary" type="submit">Create</button>
           </div>
         </form>
       )}
     </>
+  );
+}
+
+// ---------------------------------------------------------------- assignment board
+interface BoardRow extends ImageRow {
+  annotators: { user: string; kind: "assigned" | "shared"; status: string; agreement?: number | null }[];
+}
+
+const PERSON_STATUS: Record<string, string> = { todo: "not started", in_progress: "working", submitted: "finished", done: "finished" };
+
+function AssignmentBoard({ project, people, onChanged }: {
+  project: Project; people: { username: string; role: string }[]; onChanged: () => Promise<void>;
+}) {
+  const toast = useToasts();
+  const PAGE = 50;
+  const [status, setStatus] = useState("unfinished");
+  const [who, setWho] = useState("");
+  const [page, setPage] = useState(0);
+  const [rows, setRows] = useState<{ total: number; items: BoardRow[] } | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [allMatching, setAllMatching] = useState(false);  // selection = every image matching the filter
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const params = `${status ? `&status=${status}` : ""}${who ? `&assigned=${encodeURIComponent(who)}` : ""}`;
+  const load = useCallback(() => api<{ total: number; items: BoardRow[] }>(
+    `/projects/${project.id}/images?offset=${page * PAGE}&limit=${PAGE}${params}`).then(setRows)
+    .catch(e => toast.error(errorMessage(e))), [project.id, page, params]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void load(); }, [load]);
+  const resetSelection = () => { setSelected(new Set()); setAllMatching(false); };
+
+  const pageIds = rows?.items.map(r => r.id) ?? [];
+  const pageAllSelected = pageIds.length > 0 && pageIds.every(id => selected.has(id));
+  const count = allMatching ? rows?.total ?? 0 : selected.size;
+  const toggle = (id: string) => { setAllMatching(false); setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }); };
+
+  async function apply() {
+    setBusy(true);
+    try {
+      const ids = allMatching
+        ? (await api<{ ids: string[] }>(`/projects/${project.id}/images?ids_only=true${params}`)).ids
+        : [...selected];
+      const r = await api<{ updated: number; skipped: Record<string, number> }>(
+        `/projects/${project.id}/assignments/set`, { body: { image_ids: ids, users: picked } });
+      const what = picked.length === 0 ? "returned to the shared queue"
+        : picked.length === 1 ? `assigned to ${picked[0]}` : `shared by ${picked.join(", ")}`;
+      const skipped = Object.entries(r.skipped).map(([why, n]) => `${n} ${why}`).join(", ");
+      toast.info(`${r.updated} image${r.updated === 1 ? "" : "s"} ${what}${skipped ? ` · skipped: ${skipped}` : ""}`);
+      resetSelection(); setPicked([]);
+      await load(); await onChanged();
+    } catch (e) { toast.error(errorMessage(e)); }
+    finally { setBusy(false); }
+  }
+
+  const actionLabel = picked.length === 0 ? "Unassign" : picked.length === 1 ? `Assign to ${picked[0]}` : `Assign to ${picked.length} people`;
+  const hint = picked.length === 0 ? "No one picked: the images go back to the shared queue."
+    : picked.length === 1 ? "Replaces any current assignment."
+    : picked.length > 5 ? "At most 5 people can share an image."
+    : "Each person labels separately; results are merged and disagreements go to a reviewer. People already on an image keep their work.";
+
+  return (
+    <section className="card board">
+      <div className="row">
+        <h2 className="grow">Image assignments</h2>
+        <select value={status} onChange={e => { setStatus(e.target.value); setPage(0); resetSelection(); }} aria-label="Status filter">
+          <option value="unfinished">Not finished</option>
+          <option value="">All images</option>
+          {STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
+        </select>
+        <select value={who} onChange={e => { setWho(e.target.value); setPage(0); resetSelection(); }} aria-label="Assignee filter">
+          <option value="">Anyone</option>
+          <option value="none">Unassigned</option>
+          {people.map(p => <option key={p.username} value={p.username}>{p.username}</option>)}
+        </select>
+        {rows && <span className="muted small">{rows.total} image{rows.total === 1 ? "" : "s"}</span>}
+        <button className="ghost" disabled={page === 0} onClick={() => setPage(p => p - 1)} aria-label="Previous page">‹</button>
+        <button className="ghost" disabled={!rows || (page + 1) * PAGE >= rows.total} onClick={() => setPage(p => p + 1)} aria-label="Next page">›</button>
+      </div>
+
+      {count > 0 && (
+        <div className="selection-bar">
+          <b>{count} selected</b>
+          {!allMatching && pageAllSelected && rows && rows.total > pageIds.length && (
+            <button className="link" onClick={() => setAllMatching(true)}>Select all {rows.total} matching</button>
+          )}
+          <button className="link" onClick={resetSelection}>Clear</button>
+          <span className="sep" />
+          <span className="muted">Assign to</span>
+          <PeoplePicker users={people} value={picked} onChange={setPicked} />
+          <button className="primary" disabled={busy || picked.length > 5} onClick={() => void apply()}>{busy ? "Saving…" : actionLabel}</button>
+          <span className="small muted hint-line">{hint}</span>
+        </div>
+      )}
+
+      <div className="table-scroll">
+        <table className="table board-table">
+          <thead>
+            <tr>
+              <th className="check">
+                <input type="checkbox" aria-label="Select page" checked={pageAllSelected}
+                  onChange={() => { setAllMatching(false); setSelected(pageAllSelected ? new Set() : new Set(pageIds)); }} />
+              </th>
+              <th>Image</th><th>Status</th><th>Assigned to</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows?.items.map(r => (
+              <tr key={r.id} className={selected.has(r.id) || allMatching ? "sel" : ""} onClick={() => toggle(r.id)}>
+                <td className="check"><input type="checkbox" checked={selected.has(r.id) || allMatching} onChange={() => toggle(r.id)} onClick={e => e.stopPropagation()} aria-label={`Select ${r.file_name}`} /></td>
+                <td>
+                  <div className="row nowrap">
+                    {r.thumb_url ? <img className="mini" src={r.thumb_url} alt="" loading="lazy" /> : <span className="mini" />}
+                    <span className="ellipsis" title={r.file_name}>{r.file_name}</span>
+                  </div>
+                </td>
+                <td>
+                  <span className={`status s-${r.status}`}>{statusLabel(r.status)}</span>
+                  {r.agreement != null && <span className="muted small"> · {Math.round(r.agreement * 100)}% agree</span>}
+                </td>
+                <td>
+                  {r.annotators.length === 0 ? <span className="muted small">— shared queue</span> : (
+                    <div className="people">
+                      {r.annotators.map(p => (
+                        <span key={p.user} className={`person ${p.kind} p-${p.status}`} title={`${p.user}: ${PERSON_STATUS[p.status] ?? p.status}${p.kind === "shared" ? " (labels separately)" : ""}`}>
+                          {p.user}{p.kind === "shared" && <i>{p.status === "submitted" ? "✓" : p.status === "in_progress" ? "…" : ""}</i>}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows && rows.items.length === 0 && <p className="muted">No images match these filters.</p>}
+    </section>
   );
 }
 

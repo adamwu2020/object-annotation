@@ -108,6 +108,11 @@ class ConsensusIn(BaseModel):
     order: Literal["uncertainty", "oldest"] = "uncertainty"
 
 
+class SetAssignmentsIn(BaseModel):
+    image_ids: list[str] = Field(min_length=1, max_length=10_000)
+    users: list[str] = Field(default=[], max_length=5)  # [] = unassign, 1 = assign, 2-5 = independent labeling
+
+
 class ConsensusCancelIn(BaseModel):
     user: str | None = None  # remove this annotator's unfinished consensus tasks
     image_ids: list[str] | None = None

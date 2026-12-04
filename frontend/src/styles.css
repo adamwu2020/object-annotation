@@ -207,8 +207,6 @@ kbd {
 .banner-card { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 16px; }
 .selection-bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 4px 14px rgba(0,0,0,.12); }
 .thumb { position: relative; }
-.thumb .pick { position: absolute; top: 6px; left: 6px; z-index: 2; background: var(--surface); border-radius: 4px; padding: 2px 4px; display: flex; opacity: .85; }
-.thumb.selected .img { outline: 3px solid var(--accent); outline-offset: -3px; }
 label.radio { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; cursor: pointer; }
 label.radio input { margin-top: 4px; }
 button.link.danger { color: var(--bad); }
@@ -231,3 +229,20 @@ button.link.danger { color: var(--bad); }
 .chip-check.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .chip-check input { margin: 0; }
 .selection-bar .sep { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }
+
+/* assignment board */
+.board .selection-bar { position: static; margin: 12px 0 4px; }
+.board .hint-line { flex-basis: 100%; }
+.table-scroll { overflow-x: auto; }
+.board-table tbody tr { cursor: pointer; }
+.board-table tbody tr:hover { background: var(--surface-2); }
+.board-table tbody tr.sel { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.board-table th.check, .board-table td.check { width: 32px; }
+.board-table td { max-width: 360px; }
+.row.nowrap { flex-wrap: nowrap; }
+img.mini, span.mini { width: 48px; height: 36px; object-fit: cover; border-radius: 3px; flex: none; background: var(--canvas); display: inline-block; }
+.people { display: flex; flex-wrap: wrap; gap: 4px; }
+.person { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); white-space: nowrap; }
+.person.shared { border-style: dashed; }
+.person i { font-style: normal; margin-left: 4px; color: var(--muted); }
+.person.p-submitted, .person.p-done { color: var(--good); border-color: color-mix(in srgb, var(--good) 50%, var(--border)); }

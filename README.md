@@ -327,7 +327,12 @@ The UI is optimized for **speed of verification**, not drawing from scratch.
 - Edited boxes show a small ✎ marker so QA can focus on human changes.
 
 ### 7.4 Task assignment & concurrency
-- **Batch assignment:** in the **Team** tab an admin or manager gives an annotator N images (most uncertain or oldest first), or hand-picks images in the **Images** tab. They can also create a new annotator and hand them a first batch in one step. Assigned images are reserved: the queue never gives them to anyone else. QA rejections are reassigned to the annotator who made them.
+- **Image assignment board** (**Team** tab): a table of images with the people on each one, filtered by status ("Not finished" by default) and by person. Select images (rows, the whole page, or *all matching*), tick any number of people, and click **Assign**:
+  - **nobody** → the images go back to the shared queue
+  - **one person** → reserved for that person
+  - **2–5 people** → each labels separately, and the results are merged (see §11)
+
+  Reassigning replaces the current assignment. People who stay on a shared image keep their work; if everyone left has finished, it is merged right away. Finished images, and images someone has open in the editor, are skipped and reported. QA rejections are reassigned to the annotator who made them.
 - **Queue mode** (per project): *Shared queue*, where annotators get their assigned images first and then any unassigned image, or *Assigned only*, where annotators only see what was assigned to them (useful for trial batches with new annotators). Managers always work from the pool.
 - Images are served from a **work queue** ordered by priority (uncertainty, then upload time).
 - When an annotator opens an image it is **leased** (e.g., 10 min, auto-renewed while active) so two people never edit the same image.
@@ -429,6 +434,7 @@ REST, JSON, versioned under `/api/v1`.
 | `GET`  | `/projects/{id}/tasks/next` | Lease the next image for the current annotator (their assigned images first). |
 | `GET`  | `/projects/{id}/assignments` | Per-user assigned / remaining / done, and the size of the unassigned pool. |
 | `POST` | `/projects/{id}/assignments` | Assign `count` images from the queue (most uncertain or oldest first), or specific `image_ids`, to a user. |
+| `POST` | `/projects/{id}/assignments/set` | Replace who works on `image_ids`: `users` = [] (shared queue), one user, or 2–5 users (independent labeling). |
 | `POST` | `/projects/{id}/assignments/release` | Return a user's unfinished (or specific) images to the shared pool. |
 | `POST` | `/projects/{id}/consensus` | Have 2–5 `users` label the same images (`count` or `image_ids`) independently; merged automatically. |
 | `POST` | `/projects/{id}/consensus/cancel` | Remove a user's (or everyone's) unfinished independent-labeling tasks. |
@@ -508,7 +514,7 @@ Example COCO snippet:
 ## 11. Quality Control
 
 - **Gold-standard images**: a hidden set of expertly labeled images is mixed into annotator queues (~2–5 %). Scores (mAP / IoU-matched F1 vs. gold) are tracked per annotator.
-- **Consensus labeling** (implemented): an admin gives the same images to 2–5 annotators (**Team** tab, or select images on the **Images** tab → *Assign to several people…*).
+- **Consensus labeling** (implemented): an admin gives the same images to 2–5 annotators on the **Team** tab's assignment board.
   - Each annotator labels a private copy of the pre-labels and never sees the others' boxes.
   - When the last one submits, the results are merged. Boxes are matched across annotators at IoU ≥ 0.5 (one vote per annotator). A box is accepted when a strict majority drew it with the same class, and its position is the mean of their boxes.
   - Full agreement → `REVIEWED`. Any disputed box → `ADJUDICATION`. There a reviewer who wasn't one of the annotators confirms or deletes each dashed box (it shows its votes, e.g. *1/2*) and approves.

@@ -2,18 +2,19 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.orm import Session, selectinload
 
 from ml.detectors import AVAILABLE as DETECTORS
 
 from ..config import get_settings
 from ..db import get_db
 from ..deps import current_user, get_project, job_in_org, require_manager, user_in_org, version_in_org
-from ..models import Category, DatasetVersion, Image, ImageStatus, Job, Project, User
-from ..schemas import AssignIn, CategoryIn, ConsensusCancelIn, ConsensusIn, ExportIn, PrelabelIn, ProjectIn, ProjectPatch, QASampleIn, UnassignIn
+from ..models import Category, DatasetVersion, Image, ImageStatus, Job, LabelTask, Project, User
+from ..schemas import AssignIn, CategoryIn, ConsensusCancelIn, ConsensusIn, SetAssignmentsIn, ExportIn, PrelabelIn, ProjectIn, ProjectPatch, QASampleIn, UnassignIn
 from ..security import sign_file_url
 from ..services import consensus, jobs, queue
+from ..services.assignments import AssignmentError, image_annotators, set_assignments
 from ..services.export import normalize_options
 from ..services.metrics import project_metrics
 from ..services.preprocess import ingest_image
@@ -170,31 +171,41 @@ def list_images(
     project: Project = Depends(get_project),
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
-    status: str | None = None,
-    assigned: str | None = Query(None, description="username, 'me' or 'none'"),
+    status: str | None = Query(None, description="an image status, or 'unfinished' (still needs labeling work)"),
+    assigned: str | None = Query(None, description="username, 'me' or 'none' (includes shared/consensus work)"),
     offset: int = Query(0, ge=0),
     limit: int = Query(60, ge=1, le=500),
+    ids_only: bool = Query(False, description="return only the ids of all matching images (for 'select all')"),
 ):
     q = select(Image).where(Image.project_id == project.id)
     cq = select(func.count()).select_from(Image).where(Image.project_id == project.id)
-    if status:
+    if status == "unfinished":
+        cond = Image.status.in_([*queue.ASSIGNABLE_STATUSES, ImageStatus.CONSENSUS.value])
+        q, cq = q.where(cond), cq.where(cond)
+    elif status:
         q, cq = q.where(Image.status == status), cq.where(Image.status == status)
     users = {u.id: u.username for u in db.scalars(select(User).where(User.org_id == user.org_id))}
     if assigned:
         if assigned == "none":
-            cond = Image.assigned_to.is_(None)
+            cond = and_(Image.assigned_to.is_(None), ~Image.tasks.any())
         else:
             uid = user.id if assigned == "me" else next((i for i, n in users.items() if n == assigned), "-")
-            cond = Image.assigned_to == uid
+            cond = or_(Image.assigned_to == uid, Image.tasks.any(LabelTask.user_id == uid))
         q, cq = q.where(cond), cq.where(cond)
+    if ids_only:
+        return {"ids": list(db.scalars(q.with_only_columns(Image.id).order_by(Image.created_at.desc()).limit(10_000)))}
+    page = list(db.scalars(q.options(selectinload(Image.tasks)).order_by(Image.created_at.desc())
+                           .offset(offset).limit(limit)))
+    people = image_annotators(db, page, users)
     items = []
-    for im in db.scalars(q.order_by(Image.created_at.desc()).offset(offset).limit(limit)):
+    for im in page:
         items.append({
             "id": im.id, "file_name": im.file_name, "status": im.status, "width": im.width, "height": im.height,
             "uncertainty": im.uncertainty, "thumb_url": sign_file_url(im.thumb_key) if im.thumb_key else None,
             "reviewed_by": users.get(im.reviewed_by or ""), "assignee": users.get(im.assignee_id or ""),
             "assigned_to": users.get(im.assigned_to or ""), "agreement": im.agreement,
             "flag_reason": im.flag_reason, "qa_pending": im.qa_pending, "near_duplicate_of": im.near_duplicate_of,
+            "annotators": people[im.id],
         })
     return {"total": db.scalar(cq), "items": items}
 
@@ -248,6 +259,17 @@ def assign(body: AssignIn, project: Project = Depends(get_project), db: Session 
     target = user_in_org(db, body.user, me)
     n = queue.assign_batch(db, project.id, target.id, me.id, body.count, body.image_ids, body.order, body.reassign)
     return {"assigned": n, "user": target.username}
+
+
+@router.post("/projects/{project_id}/assignments/set")
+def set_image_assignments(body: SetAssignmentsIn, project: Project = Depends(get_project),
+                          db: Session = Depends(get_db), me: User = Depends(require_manager)):
+    """Replace who works on the given images: nobody, one person, or 2-5 people (independent labeling)."""
+    user_ids = [user_in_org(db, name, me).id for name in body.users]
+    try:
+        return set_assignments(db, project, body.image_ids, user_ids, me.id)
+    except AssignmentError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 @router.post("/projects/{project_id}/assignments/release")
